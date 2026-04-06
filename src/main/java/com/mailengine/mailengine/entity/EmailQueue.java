@@ -13,13 +13,21 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 import java.time.Instant;
 
 /**
- * Represents a single personalized email waiting to be sent.
+ * Represents a single personalised email waiting to be sent.
  * One row is created per recipient when a campaign send is triggered.
  * The htmlContent at this point already has merge tags replaced,
  * tracking pixels injected, and links rewritten for click tracking.
  *
  * The sending worker claims rows in batches using SELECT ... FOR UPDATE SKIP LOCKED,
  * which prevents two workers from picking up the same email simultaneously.
+ *
+ * Each row holds three unique tokens generated at queue time:
+ *   - pixelToken  → used in the tracking pixel URL to detect opens
+ *   - clickToken  → used in rewritten links to detect clicks
+ *   - unsubToken  → used in the unsubscribe link to process opt-outs
+ *
+ * When any of these URLs are hit, the token is looked up here to identify
+ * which campaign and recipient triggered the event.
  */
 @Getter
 @Setter
@@ -92,4 +100,24 @@ public class EmailQueue {
     // Populated once the email is successfully handed off to SES
     @Column(name = "sent_at")
     private Instant sentAt;
+
+    // ── Tracking tokens ────────────────────────────────────────────────────────
+    // Each token is a UUID generated when the email is added to the queue.
+    // They are embedded in the email HTML and used to identify events when
+    // the recipient opens, clicks, or unsubscribes.
+
+    // Embedded in the 1x1 tracking pixel URL: /track/open/{pixelToken}
+    // When the recipient's email client loads the pixel, we log an open event.
+    @Column(name = "pixel_token", unique = true)
+    private String pixelToken;
+
+    // Embedded in every rewritten link: /track/click/{clickToken}
+    // When the recipient clicks any link, we log a click event then redirect.
+    @Column(name = "click_token", unique = true)
+    private String clickToken;
+
+    // Embedded in the unsubscribe link: /track/unsubscribe/{unsubToken}
+    // When clicked, we mark the recipient as unsubscribed and show a confirmation page.
+    @Column(name = "unsub_token", unique = true)
+    private String unsubToken;
 }
