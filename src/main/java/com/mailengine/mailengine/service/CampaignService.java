@@ -1,9 +1,8 @@
 package com.mailengine.mailengine.service;
 
-import com.mailengine.mailengine.dto.campaign.CampaignRequest;
-import com.mailengine.mailengine.dto.campaign.CampaignResponse;
-import com.mailengine.mailengine.dto.campaign.CampaignScheduleRequest;
-import com.mailengine.mailengine.entity.Account;
+import com.mailengine.mailengine.dto.request.CampaignRequest;
+import com.mailengine.mailengine.dto.response.CampaignResponse;
+import com.mailengine.mailengine.dto.request.CampaignScheduleRequest;
 import com.mailengine.mailengine.entity.Campaign;
 import com.mailengine.mailengine.entity.enums.CampaignStatus;
 import com.mailengine.mailengine.repository.CampaignRepository;
@@ -62,22 +61,12 @@ public class CampaignService {
      * The campaign is not sent at this point — it must go through
      * the send or schedule flow to actually deliver emails.
      * This powers POST /api/campaigns
-     *
-     * NOTE: account is hardcoded to id=1L temporarily.
-     * This will be replaced with the authenticated user's account
-     * once the auth feature (BE-1) is fully wired up by the partner.
      */
     @Transactional
     public CampaignResponse createCampaign(CampaignRequest request) {
         Campaign campaign = new Campaign();
         applyRequest(campaign, request);
         campaign.setStatus(CampaignStatus.draft);
-
-        // Temporary: hardcoded account reference until auth is wired up
-        Account account = new Account();
-        account.setId(1L);
-        campaign.setAccount(account);
-
         return toResponse(campaignRepository.save(campaign));
     }
 
