@@ -1,40 +1,42 @@
 package com.mailengine.mailengine.repository;
 
 import com.mailengine.mailengine.entity.EmailQueue;
-import com.mailengine.mailengine.entity.enums.QueueStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
 @Repository
 public interface EmailQueueRepository extends JpaRepository<EmailQueue, Long> {
 
-    // The core SKIP LOCKED query — used by the sending worker to claim
-    // a batch of pending emails without overlapping with other workers.
-    // Think of it like two cashiers each grabbing different customers from the queue.
     @Query(value = """
         SELECT * FROM email_queue
         WHERE status = 'pending'
-        AND (locked_until IS NULL OR locked_until < NOW())
+          AND (locked_until IS NULL OR locked_until < NOW())
         ORDER BY created_at
-        LIMIT :batchSize
+        LIMIT :limit
         FOR UPDATE SKIP LOCKED
         """, nativeQuery = true)
-    List<EmailQueue> claimBatch(@Param("batchSize") int batchSize);
+    List<EmailQueue> findPendingEmailsForSending(@Param("limit") int limit);
 
-    // Look up a queued email by its pixel token — used by the open tracking endpoint
+    @Modifying
+    @Query("UPDATE EmailQueue e SET e.status = 'sending', e.lockedUntil = :lockedUntil WHERE e.id IN :ids")
+    void lockEmailsForSending(@Param("ids") List<Long> ids, @Param("lockedUntil") Instant lockedUntil);
+
+    @Modifying
+    @Query("UPDATE EmailQueue e SET e.status = :status, e.attempts = e.attempts + 1, e.errorMessage = :errorMessage, e.sentAt = :sentAt WHERE e.id = :id")
+    void updateSendResult(@Param("id") Long id,
+                          @Param("status") String status,
+                          @Param("errorMessage") String errorMessage,
+                          @Param("sentAt") Instant sentAt);
+
+    // Tracking lookups (BE-4)
     Optional<EmailQueue> findByPixelToken(String pixelToken);
-
-    // Look up a queued email by its click token — used by the click tracking endpoint
     Optional<EmailQueue> findByClickToken(String clickToken);
-
-    // Look up a queued email by its unsubscribe token — used by the unsubscribe endpoint
     Optional<EmailQueue> findByUnsubToken(String unsubToken);
-
-    // Count how many emails are still pending for a campaign
-    long countByCampaignIdAndStatus(Long campaignId, QueueStatus status);
 }

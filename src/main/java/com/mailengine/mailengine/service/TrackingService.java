@@ -102,8 +102,7 @@ public class TrackingService {
      */
     @Transactional
     public String handleClick(String clickToken, HttpServletRequest request) {
-        EmailQueue queued = emailQueueRepository.findByClickToken(clickToken)
-                .orElse(null);
+        EmailQueue queued = emailQueueRepository.findByClickToken(clickToken).orElse(null);
 
         if (queued == null) {
             log.warn("Click token not found: {}", clickToken);
@@ -140,8 +139,7 @@ public class TrackingService {
      */
     @Transactional
     public String handleUnsubscribe(String unsubToken) {
-        EmailQueue queued = emailQueueRepository.findByUnsubToken(unsubToken)
-                .orElse(null);
+        EmailQueue queued = emailQueueRepository.findByUnsubToken(unsubToken).orElse(null);
 
         if (queued == null) {
             log.warn("Unsub token not found: {}", unsubToken);
