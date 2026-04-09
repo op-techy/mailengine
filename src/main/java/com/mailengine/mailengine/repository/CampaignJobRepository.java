@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 
@@ -15,8 +16,12 @@ public interface CampaignJobRepository extends JpaRepository<CampaignJob, Long> 
     // Fetch the job for a specific campaign
     Optional<CampaignJob> findByCampaignId(Long campaignId);
 
-    // Increment sentCount after each successful batch — done in one query
-    // to avoid race conditions between concurrent workers
+    // Atomically increments sentCount after each successful batch.
+    // @Transactional is required here because @Modifying queries are
+    // update/delete operations — the database refuses to run them without
+    // an active transaction. Think of it like needing a signed receipt
+    // before the warehouse will let you update the inventory count.
+    @Transactional
     @Modifying
     @Query("""
         UPDATE CampaignJob j
@@ -25,10 +30,13 @@ public interface CampaignJobRepository extends JpaRepository<CampaignJob, Long> 
     """)
     void incrementSentCount(@Param("campaignId") Long campaignId, @Param("count") int count);
 
-    // Increment failedCount after each failed send attempt
+    // Same reasoning as above — atomically increments failedCount
+    @Transactional
     @Modifying
-    @Query("UPDATE CampaignJob j " +
-            "SET j.failedCount = j.failedCount + :count " +
-            "WHERE j.campaign.id = :campaignId")
+    @Query("""
+        UPDATE CampaignJob j
+        SET j.failedCount = j.failedCount + :count
+        WHERE j.campaign.id = :campaignId
+    """)
     void incrementFailedCount(@Param("campaignId") Long campaignId, @Param("count") int count);
 }

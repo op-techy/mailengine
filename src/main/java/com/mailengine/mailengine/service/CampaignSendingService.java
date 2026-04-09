@@ -1,6 +1,6 @@
 package com.mailengine.mailengine.service;
 
-import com.mailengine.mailengine.dto.campaign.JobStatusResponse;
+import com.mailengine.mailengine.dto.request.JobStatusResponse;
 import com.mailengine.mailengine.entity.*;
 import com.mailengine.mailengine.entity.enums.*;
 import com.mailengine.mailengine.repository.*;
@@ -27,7 +27,7 @@ public class CampaignSendingService {
     private final RecipientListMemberRepository recipientListMemberRepository;
     private final SuppressionListRepository suppressionListRepository;
     private final EmailQueueRepository emailQueueRepository;
-    private final EmailSender emailSender;   // ← Changed from SesEmailSender to interface
+    private final EmailSender emailSender;
 
     @Value("${app.base-url}")
     private String baseUrl;
@@ -105,6 +105,15 @@ public class CampaignSendingService {
         log.info("Campaign {}: {} emails queued, job created.", campaignId, recipients.size());
     }
 
+    /**
+     * Sends a preview email to one or more test addresses.
+     * Merge tags are shown as placeholders like [First Name].
+     * Does NOT affect campaign status or the queue.
+     * <p>
+     * @Transactional keeps the Hibernate session alive so we can safely
+     * access campaign.getTemplate().getHtmlContent().
+     */
+    @Transactional  // ← FIX: added to prevent LazyInitializationException
     public void sendTestEmail(Long campaignId, List<String> testEmails) {
         Campaign campaign = findCampaignOrThrow(campaignId);
         if (campaign.getTemplate() == null) {
@@ -121,7 +130,7 @@ public class CampaignSendingService {
         String subject = "[TEST] " + campaign.getSubjectLine();
 
         for (String toEmail : testEmails) {
-            boolean sent = emailSender.send(   // ← Changed from sesEmailSender to emailSender
+            boolean sent = emailSender.send(
                     toEmail,
                     campaign.getFromName(),
                     campaign.getFromEmail(),

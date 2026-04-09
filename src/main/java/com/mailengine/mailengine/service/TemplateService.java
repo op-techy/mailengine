@@ -6,18 +6,32 @@ import com.mailengine.mailengine.entity.Template;
 import com.mailengine.mailengine.entity.User;
 import com.mailengine.mailengine.repository.TemplateRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional
 public class TemplateService {
 
     private final TemplateRepository templateRepository;
+
+    /**
+     * Stub method to satisfy UploadController dependency.
+     * UploadController expects this method to handle image uploads for templates.
+     * TODO: Implement actual S3 upload logic when file storage is fully integrated.
+     */
+    public String uploadImage(MultipartFile file) {
+        log.warn("uploadImage called with file '{}' but not implemented. Returning placeholder URL.",
+                file.getOriginalFilename());
+        return "https://placeholder.mailengine.com/images/temp.jpg";
+    }
 
     /**
      * Retrieves the currently authenticated user from the security context.

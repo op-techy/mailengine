@@ -42,10 +42,14 @@ public class SecurityConfig {
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/api/auth/**"
-                                , "/v3/api-docs/**"
-                                , "/swagger-ui/**"
-                                , "/swagger-ui.html").permitAll()
+                        .requestMatchers(
+                                "/api/auth/**",
+                                "/track/**",          // open, click, unsubscribe — hit by email clients, no auth
+                                "/webhooks/**",       // AWS SNS webhook — hit by Amazon, no auth
+                                "/v3/api-docs/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html"
+                        ).permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated()
                 )
