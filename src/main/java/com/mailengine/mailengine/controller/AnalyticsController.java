@@ -1,12 +1,15 @@
 package com.mailengine.mailengine.controller;
 
 import com.mailengine.mailengine.dto.response.analytics.*;
+import com.mailengine.mailengine.entity.EngagementScore;
 import com.mailengine.mailengine.service.AnalyticsService;
+import com.mailengine.mailengine.service.EngagementScoreService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/analytics")
@@ -14,6 +17,7 @@ import java.util.List;
 public class AnalyticsController {
 
     private final AnalyticsService analyticsService;
+    private final EngagementScoreService engagementScoreService;
 
     // ─────────────────────────────────────────────────────────────────────────────
     // CAMPAIGN ANALYTICS
@@ -45,6 +49,19 @@ public class AnalyticsController {
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
-    // GLOBAL ANALYTICS (ACCOUNT LEVEL) – TO BE ADDED LATER
+    // ENGAGEMENT SCORES
     // ─────────────────────────────────────────────────────────────────────────────
+
+    @GetMapping("/engagement-scores")
+    public ResponseEntity<List<EngagementScore>> getEngagementScores() {
+        // TODO: extract account ID from authenticated user
+        Long accountId = 2L; // hardcoded for testing – replace with SecurityContext
+        return ResponseEntity.ok(engagementScoreService.getScoresForAccount(accountId));
+    }
+
+    @PostMapping("/engagement-scores/refresh")
+    public ResponseEntity<Map<String, String>> triggerScoreRefresh() {
+        engagementScoreService.updateAllScores();
+        return ResponseEntity.ok(Map.of("message", "Engagement scores refresh triggered"));
+    }
 }
