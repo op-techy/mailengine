@@ -6,8 +6,8 @@ import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
-@EnableAsync        // Allows @Async methods (e.g., email sending)
-@EnableScheduling   // Enables @Scheduled jobs (email worker, nightly scoring)
+@EnableAsync
+@EnableScheduling
 public class MailengineApplication {
 
     public static void main(String[] args) {
