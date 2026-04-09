@@ -1,0 +1,260 @@
+package com.mailengine.mailengine.service;
+
+import com.mailengine.mailengine.dto.response.analytics.*;
+import com.mailengine.mailengine.entity.Campaign;
+import com.mailengine.mailengine.repository.CampaignRepository;
+import com.mailengine.mailengine.repository.TrackingEventRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.Tuple;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AnalyticsService {
+
+    private final CampaignRepository campaignRepository;
+    private final TrackingEventRepository trackingEventRepository;
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // CAMPAIGN OVERVIEW
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Returns high‑level statistics for a given campaign.
+     */
+    public CampaignAnalyticsOverview getCampaignOverview(Long campaignId) {
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new RuntimeException("Campaign not found"));
+
+        // Get aggregated counts from tracking_events
+        String jpql = """
+                SELECT
+                    te.eventType,
+                    COUNT(te)
+                FROM TrackingEvent te
+                WHERE te.campaign.id = :campaignId
+                GROUP BY te.eventType
+                """;
+        List<Object[]> results = entityManager.createQuery(jpql, Object[].class)
+                .setParameter("campaignId", campaignId)
+                .getResultList();
+
+        int opens = 0, clicks = 0, unsubs = 0, bounces = 0, complaints = 0, deliveries = 0;
+        for (Object[] row : results) {
+            String type = (String) row[0];
+            Long count = (Long) row[1];
+            switch (type) {
+                case "open"        -> opens = count.intValue();
+                case "click"       -> clicks = count.intValue();
+                case "unsubscribe" -> unsubs = count.intValue();
+                case "bounce"      -> bounces = count.intValue();
+                case "complaint"   -> complaints = count.intValue();
+                case "delivery"    -> deliveries = count.intValue();
+            }
+        }
+
+        int totalSent = campaign.getTotalSent() != null ? campaign.getTotalSent() : 0;
+        int totalRecipients = campaign.getTotalRecipients() != null ? campaign.getTotalRecipients() : 0;
+        int delivered = deliveries > 0 ? deliveries : totalSent - bounces; // fallback
+
+        double openRate = delivered > 0 ? (opens * 100.0) / delivered : 0.0;
+        double clickRate = delivered > 0 ? (clicks * 100.0) / delivered : 0.0;
+        double bounceRate = totalSent > 0 ? (bounces * 100.0) / totalSent : 0.0;
+        double unsubscribeRate = delivered > 0 ? (unsubs * 100.0) / delivered : 0.0;
+
+        return CampaignAnalyticsOverview.builder()
+                .campaignId(campaignId)
+                .campaignName(campaign.getName())
+                .totalRecipients(totalRecipients)
+                .totalSent(totalSent)
+                .totalDelivered(delivered)
+                .totalBounced(bounces)
+                .totalOpened(opens)
+                .totalClicked(clicks)
+                .totalUnsubscribed(unsubs)
+                .totalComplaints(complaints)
+                .openRate(round(openRate))
+                .clickRate(round(clickRate))
+                .bounceRate(round(bounceRate))
+                .unsubscribeRate(round(unsubscribeRate))
+                .build();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TIMELINE (HOURLY BUCKETS)
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Returns opens, clicks, and unsubscribes grouped by hour.
+     */
+    public List<TimelineDataPoint> getTimeline(Long campaignId) {
+        String sql = """
+                SELECT
+                    DATE_TRUNC('hour', created_at) AS hour_bucket,
+                    COUNT(*) FILTER (WHERE event_type = 'open') AS opens,
+                    COUNT(*) FILTER (WHERE event_type = 'click') AS clicks,
+                    COUNT(*) FILTER (WHERE event_type = 'unsubscribe') AS unsubs
+                FROM tracking_events
+                WHERE campaign_id = :campaignId
+                  AND event_type IN ('open', 'click', 'unsubscribe')
+                GROUP BY hour_bucket
+                ORDER BY hour_bucket
+                """;
+
+        @SuppressWarnings("unchecked")
+        List<Tuple> tuples = entityManager.createNativeQuery(sql, Tuple.class)
+                .setParameter("campaignId", campaignId)
+                .getResultList();
+
+        return tuples.stream()
+                .map(t -> TimelineDataPoint.builder()
+                        .timestamp(t.get("hour_bucket", Instant.class))
+                        .period(t.get("hour_bucket", Instant.class).toString())
+                        .opens(t.get("opens", Long.class).intValue())
+                        .clicks(t.get("clicks", Long.class).intValue())
+                        .unsubscribes(t.get("unsubs", Long.class).intValue())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // LINK PERFORMANCE
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Returns click counts per unique link.
+     */
+    public List<LinkPerformance> getLinkPerformance(Long campaignId) {
+        Campaign campaign = campaignRepository.findById(campaignId).orElseThrow();
+        int delivered = campaign.getTotalSent() != null ? campaign.getTotalSent() : 0;
+
+        String sql = """
+                SELECT
+                    link_url,
+                    COUNT(*) AS clicks,
+                    COUNT(DISTINCT recipient_id) AS unique_clicks
+                FROM tracking_events
+                WHERE campaign_id = :campaignId
+                  AND event_type = 'click'
+                  AND link_url IS NOT NULL
+                GROUP BY link_url
+                ORDER BY clicks DESC
+                """;
+
+        @SuppressWarnings("unchecked")
+        List<Tuple> tuples = entityManager.createNativeQuery(sql, Tuple.class)
+                .setParameter("campaignId", campaignId)
+                .getResultList();
+
+        return tuples.stream()
+                .map(t -> {
+                    int clicks = t.get("clicks", Long.class).intValue();
+                    double clickRate = delivered > 0 ? (clicks * 100.0) / delivered : 0.0;
+                    return LinkPerformance.builder()
+                            .linkUrl(t.get("link_url", String.class))
+                            .clicks(clicks)
+                            .uniqueClicks(t.get("unique_clicks", Long.class).intValue())
+                            .clickRate(round(clickRate))
+                            .build();
+                })
+                .collect(Collectors.toList());
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // DEVICE BREAKDOWN
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Returns the distribution of opens and clicks by device type.
+     */
+    public List<DeviceBreakdown> getDeviceBreakdown(Long campaignId) {
+        String sql = """
+                SELECT
+                    device_type,
+                    COUNT(*) FILTER (WHERE event_type = 'open') AS opens,
+                    COUNT(*) FILTER (WHERE event_type = 'click') AS clicks
+                FROM tracking_events
+                WHERE campaign_id = :campaignId
+                  AND device_type IS NOT NULL
+                GROUP BY device_type
+                ORDER BY opens DESC
+                """;
+
+        @SuppressWarnings("unchecked")
+        List<Tuple> tuples = entityManager.createNativeQuery(sql, Tuple.class)
+                .setParameter("campaignId", campaignId)
+                .getResultList();
+
+        long totalEvents = tuples.stream()
+                .mapToLong(t -> t.get("opens", Long.class) + t.get("clicks", Long.class))
+                .sum();
+
+        return tuples.stream()
+                .map(t -> {
+                    long opens = t.get("opens", Long.class);
+                    long clicks = t.get("clicks", Long.class);
+                    double percentage = totalEvents > 0 ? ((opens + clicks) * 100.0) / totalEvents : 0.0;
+                    return DeviceBreakdown.builder()
+                            .deviceType(t.get("device_type", String.class))
+                            .opens((int) opens)
+                            .clicks((int) clicks)
+                            .percentage(round(percentage))
+                            .build();
+                })
+                .collect(Collectors.toList());
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // GEOGRAPHY
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Returns opens and clicks aggregated by country and city.
+     */
+    public List<GeographyDataPoint> getGeographyData(Long campaignId) {
+        String sql = """
+                SELECT
+                    geo_country,
+                    geo_city,
+                    COUNT(*) FILTER (WHERE event_type = 'open') AS opens,
+                    COUNT(*) FILTER (WHERE event_type = 'click') AS clicks
+                FROM tracking_events
+                WHERE campaign_id = :campaignId
+                  AND geo_country IS NOT NULL
+                GROUP BY geo_country, geo_city
+                ORDER BY opens DESC
+                """;
+
+        @SuppressWarnings("unchecked")
+        List<Tuple> tuples = entityManager.createNativeQuery(sql, Tuple.class)
+                .setParameter("campaignId", campaignId)
+                .getResultList();
+
+        return tuples.stream()
+                .map(t -> GeographyDataPoint.builder()
+                        .countryCode(t.get("geo_country", String.class))
+                        .countryName(null) // We'll map later if needed
+                        .city(t.get("geo_city", String.class))
+                        .opens(t.get("opens", Long.class).intValue())
+                        .clicks(t.get("clicks", Long.class).intValue())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    private double round(double value) {
+        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).doubleValue();
+    }
+}
