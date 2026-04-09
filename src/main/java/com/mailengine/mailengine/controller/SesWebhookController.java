@@ -2,11 +2,9 @@ package com.mailengine.mailengine.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mailengine.mailengine.entity.Campaign;
-import com.mailengine.mailengine.entity.Recipient;
+import com.mailengine.mailengine.entity.EmailQueue;
 import com.mailengine.mailengine.entity.TrackingEvent;
-import com.mailengine.mailengine.repository.CampaignRepository;
-import com.mailengine.mailengine.repository.RecipientRepository;
+import com.mailengine.mailengine.repository.EmailQueueRepository;
 import com.mailengine.mailengine.repository.TrackingEventRepository;
 import com.mailengine.mailengine.util.SnsMessageVerifier;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,8 +33,7 @@ public class SesWebhookController {
     private final SnsMessageVerifier snsMessageVerifier;
     private final ObjectMapper objectMapper;
     private final TrackingEventRepository trackingEventRepository;
-    private final CampaignRepository campaignRepository;
-    private final RecipientRepository recipientRepository;
+    private final EmailQueueRepository emailQueueRepository;
 
     /**
      * Receives SNS notifications from AWS.
@@ -113,42 +110,23 @@ public class SesWebhookController {
     }
 
     private void processEventForRecipient(String eventType, String email, JsonNode mail) {
-        // Find the recipient by email (could be multiple campaigns; we need more context)
-        // SES messages include a "messageId" that corresponds to our EmailQueue.messageId
         String messageId = mail.path("messageId").asText();
 
-        // Ideally, we'd look up EmailQueue by messageId to get campaign and recipient.
-        // For now, we'll search by email and assume the most recent campaign.
-        Optional<Recipient> recipientOpt = recipientRepository.findByEmail(email);
-        if (recipientOpt.isEmpty()) {
-            log.warn("Recipient not found for SES event: {}", email);
-            return;
-        }
-        Recipient recipient = recipientOpt.get();
-
-        // Find the campaign - this is tricky without messageId mapping.
-        // As a fallback, we can query the most recent campaign sent to this recipient.
-        // For production, store messageId in EmailQueue and look it up.
-        Optional<Campaign> campaignOpt = findCampaignByRecipientAndMessageId(recipient, messageId);
-        if (campaignOpt.isEmpty()) {
-            log.warn("Campaign not found for SES event: email={}, messageId={}", email, messageId);
+        Optional<EmailQueue> queueOpt = emailQueueRepository.findByMessageId(messageId);
+        if (queueOpt.isEmpty()) {
+            log.warn("EmailQueue not found for messageId: {}", messageId);
             return;
         }
 
+        EmailQueue queue = queueOpt.get();
         TrackingEvent event = new TrackingEvent();
-        event.setCampaign(campaignOpt.get());
-        event.setRecipient(recipient);
+        event.setCampaign(queue.getCampaign());
+        event.setRecipient(queue.getRecipient());
         event.setEventType(eventType);
         event.setCreatedAt(Instant.now());
         trackingEventRepository.save(event);
 
         log.info("SES event recorded: type={}, email={}, campaign={}",
-                eventType, email, campaignOpt.get().getId());
-    }
-
-    private Optional<Campaign> findCampaignByRecipientAndMessageId(Recipient recipient, String messageId) {
-        // Placeholder – we need EmailQueue.messageId to map properly.
-        // For now, return the most recent campaign sent to this recipient.
-        return campaignRepository.findFirstByRecipientIdOrderByCreatedAtDesc(recipient.getId());
+                eventType, email, queue.getCampaign().getId());
     }
 }

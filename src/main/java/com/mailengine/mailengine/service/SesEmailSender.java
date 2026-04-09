@@ -10,17 +10,17 @@ import software.amazon.awssdk.services.ses.model.*;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-@Profile("!mock-email")   // ← Only active when mock-email profile is NOT active
+@Profile("!mock-email")
 public class SesEmailSender implements EmailSender {
 
     private final SesClient sesClient;
 
     @Override
-    public boolean send(String toEmail,
-                        String fromName,
-                        String fromEmail,
-                        String subject,
-                        String htmlContent) {
+    public String send(String toEmail,
+                       String fromName,
+                       String fromEmail,
+                       String subject,
+                       String htmlContent) {
         try {
             String fromHeader = fromName + " <" + fromEmail + ">";
 
@@ -44,18 +44,19 @@ public class SesEmailSender implements EmailSender {
                     .build();
 
             SendEmailResponse response = sesClient.sendEmail(request);
-            log.debug("SES accepted email to {} ? messageId: {}", toEmail, response.messageId());
-            return true;
+            String messageId = response.messageId();
+            log.debug("SES accepted email to {} – messageId: {}", toEmail, messageId);
+            return messageId;
 
         } catch (MessageRejectedException e) {
             log.error("SES rejected email to {}: {}", toEmail, e.getMessage());
-            return false;
+            return null;
         } catch (MailFromDomainNotVerifiedException e) {
             log.error("From domain not verified for {}: {}", fromEmail, e.getMessage());
-            return false;
+            return null;
         } catch (Exception e) {
             log.error("Unexpected error sending to {}: {}", toEmail, e.getMessage());
-            return false;
+            return null;
         }
     }
 }

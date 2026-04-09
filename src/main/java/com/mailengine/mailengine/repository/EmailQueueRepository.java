@@ -15,7 +15,7 @@ import java.util.Optional;
 @Repository
 public interface EmailQueueRepository extends JpaRepository<EmailQueue, Long> {
 
-    // Finds pending emails eligible for sending — used by the original two-step approach
+    // Finds pending emails eligible for sending – used by the original two-step approach
     @Query(value = """
         SELECT * FROM email_queue
         WHERE status = 'pending'
@@ -39,7 +39,7 @@ public interface EmailQueueRepository extends JpaRepository<EmailQueue, Long> {
                           @Param("errorMessage") String errorMessage,
                           @Param("sentAt") Instant sentAt);
 
-    // Combined claim query used by the worker — finds pending emails AND locks them
+    // Combined claim query used by the worker – finds pending emails AND locks them
     // in a single round trip. FOR UPDATE SKIP LOCKED ensures two workers never
     // grab the same row simultaneously, like two cashiers serving different customers
     @Query(value = """
@@ -52,15 +52,18 @@ public interface EmailQueueRepository extends JpaRepository<EmailQueue, Long> {
         """, nativeQuery = true)
     List<EmailQueue> claimBatch(@Param("batchSize") int batchSize);
 
-    // Counts remaining pending emails for a campaign — used by the worker to detect
+    // Counts remaining pending emails for a campaign – used by the worker to detect
     // when all emails have been processed and the job can be marked complete
     @Query("SELECT COUNT(e) FROM EmailQueue e WHERE e.campaign.id = :campaignId AND e.status = :status")
     long countByCampaignIdAndStatus(@Param("campaignId") Long campaignId,
                                     @Param("status") QueueStatus status);
 
-    // Tracking lookups — used by TrackingService to identify which recipient
+    // Tracking lookups – used by TrackingService to identify which recipient
     // triggered an open, click, or unsubscribe event
     Optional<EmailQueue> findByPixelToken(String pixelToken);
     Optional<EmailQueue> findByClickToken(String clickToken);
     Optional<EmailQueue> findByUnsubToken(String unsubToken);
+
+    // NEW: Lookup by SES message ID – used by the webhook to precisely match events
+    Optional<EmailQueue> findByMessageId(String messageId);
 }

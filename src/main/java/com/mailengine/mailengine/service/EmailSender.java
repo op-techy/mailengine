@@ -9,8 +9,8 @@ public interface EmailSender {
      * @param fromEmail    sender email address
      * @param subject      email subject line
      * @param htmlContent  fully personalized HTML body
-     * @return true if the email was accepted, false otherwise
+     * @return the provider-specific message ID if successful, null otherwise
      */
-    boolean send(String toEmail, String fromName, String fromEmail,
-                 String subject, String htmlContent);
+    String send(String toEmail, String fromName, String fromEmail,
+                String subject, String htmlContent);
 }
