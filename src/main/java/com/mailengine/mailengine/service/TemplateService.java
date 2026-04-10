@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.Map;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -35,8 +37,12 @@ public class TemplateService {
     }
 
     @Transactional(readOnly = true)
-    public Page<TemplateResponse> getTemplates(Pageable pageable) {
+    public Page<TemplateResponse> getTemplates(String category, Pageable pageable) {
         User currentUser = getCurrentUser();
+        if (category != null && !category.isBlank()) {
+            return templateRepository.findByAccountIdAndCategory(currentUser.getAccount().getId(), category, pageable)
+                    .map(this::toResponse);
+        }
         return templateRepository.findByAccountId(currentUser.getAccount().getId(), pageable)
                 .map(this::toResponse);
     }
@@ -65,6 +71,25 @@ public class TemplateService {
         return toResponse(templateRepository.save(template));
     }
 
+    public TemplateResponse duplicateTemplate(Long id) {
+        Template original = findOrThrow(id);
+        Template copy = new Template();
+        copy.setName(original.getName() + " (Copy)");
+        copy.setCategory(original.getCategory());
+        copy.setHtmlContent(original.getHtmlContent());
+        copy.setAccount(original.getAccount());
+        copy.setCreatedBy(getCurrentUser());
+        return toResponse(templateRepository.save(copy));
+    }
+
+    public String parseUploadedHtml(MultipartFile file) {
+        try {
+            return new String(file.getBytes());
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to parse HTML file", e);
+        }
+    }
+
     public void deleteTemplate(Long id) {
         templateRepository.delete(findOrThrow(id));
     }
@@ -80,6 +105,7 @@ public class TemplateService {
                 template.getName(),
                 template.getCategory(),
                 template.getHtmlContent(),
+                Map.of(), // placeholder for variables map
                 template.getThumbnailUrl(),
                 template.getCreatedBy() != null ? template.getCreatedBy().getName() : null,
                 template.getCreatedAt(),

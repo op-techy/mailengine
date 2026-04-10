@@ -1,15 +1,13 @@
 package com.mailengine.mailengine.service;
 
+/**
+ * Unified interface for sending emails.
+ * Implementations decide how to deliver the message (SES, SMTP, mock).
+ */
 public interface EmailSender {
     /**
-     * Sends a single email.
-     *
-     * @param toEmail      recipient email address
-     * @param fromName     display name of sender
-     * @param fromEmail    sender email address
-     * @param subject      email subject line
-     * @param htmlContent  fully personalized HTML body
-     * @return the provider-specific message ID if successful, null otherwise
+     * Sends an email.
+     * @return a unique message ID if successful, null if failed.
      */
     String send(String toEmail, String fromName, String fromEmail,
                 String subject, String htmlContent);

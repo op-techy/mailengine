@@ -105,14 +105,6 @@ public class CampaignSendingService {
         log.info("Campaign {}: {} emails queued, job created.", campaignId, recipients.size());
     }
 
-    /**
-     * Sends a preview email to one or more test addresses.
-     * Merge tags are shown as placeholders like [First Name].
-     * Does NOT affect campaign status or the queue.
-     * <p>
-     * @Transactional keeps the Hibernate session alive so we can safely
-     * access campaign.getTemplate().getHtmlContent().
-     */
     @Transactional
     public void sendTestEmail(Long campaignId, List<String> testEmails) {
         Campaign campaign = findCampaignOrThrow(campaignId);

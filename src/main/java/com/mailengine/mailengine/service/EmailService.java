@@ -1,32 +1,32 @@
 package com.mailengine.mailengine.service;
 
-import lombok.RequiredArgsConstructor;
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import software.amazon.awssdk.services.ses.SesClient;
-import software.amazon.awssdk.services.ses.model.SendEmailRequest;
 
-/**
- * Thin wrapper around AWS SES for transactional emails.
- * Only activated when the 'mock-email' profile is NOT active.
- * In mock-email mode, we skip this bean entirely to avoid real email sending.
- */
 @Service
-@RequiredArgsConstructor
 @Slf4j
-@Profile("!mock-email")   // <-- ADDED: disable in mock-email profile
+@Profile("!mock-email")
 public class EmailService {
 
-    private final SesClient sesClient;
+    @Autowired
+    private EmailSender emailSender;   // CompositeEmailSender will be injected
 
     @Value("${aws.from-email}")
     private String fromAddress;
 
     @Value("${app.base-url:http://localhost:8080}")
     private String baseUrl;
+
+    @PostConstruct
+    public void init() {
+        log.info("EmailService initialized - EmailSender present: {}", emailSender != null);
+        log.info("From address: {}", fromAddress);
+    }
 
     @Async
     public void sendVerificationEmail(String toEmail, String token) {
@@ -67,19 +67,15 @@ public class EmailService {
     }
 
     private void send(String to, String subject, String body) {
-        try {
-            SendEmailRequest request = SendEmailRequest.builder()
-                    .destination(d -> d.toAddresses(to))
-                    .message(m -> m
-                            .subject(s -> s.data(subject))
-                            .body(b -> b.html(h -> h.data(body))))
-                    .source(fromAddress)
-                    .build();
-
-            sesClient.sendEmail(request);
-            log.info("SES Email sent to {}: {}", to, subject);
-        } catch (Exception e) {
-            log.error("Failed to send SES email to {}: {}", to, e.getMessage());
+        if (emailSender == null) {
+            log.error("EmailSender is null! Cannot send email.");
+            return;
+        }
+        String messageId = emailSender.send(to, "MailEngine", fromAddress, subject, body);
+        if (messageId != null) {
+            log.info("Transactional email sent to {}: {}", to, subject);
+        } else {
+            log.error("Failed to send transactional email to {}", to);
         }
     }
 }

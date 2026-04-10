@@ -10,18 +10,41 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: none
-    show-sql: true
+    show-sql: false
     properties:
       hibernate:
         format_sql: true
   flyway:
     enabled: true
     locations: classpath:db/migration
+  # SMTP Configuration (added)
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME}
+    password: ${MAIL_PASSWORD}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
 
 jwt:
-    secret: ${JWT_SECRET}
-    expiration: ${JWT_EXPIRATION}
+  secret: ${JWT_SECRET}
+  expiration: ${JWT_EXPIRATION}
+
+app:
+  base-url: ${APP_BASE_URL:http://localhost:8080}
+
+aws:
+  region: ${AWS_REGION:eu-west-1}
+  access-key-id: ${AWS_ACCESS_KEY_ID:placeholder}
+  secret-access-key: ${AWS_SECRET_ACCESS_KEY:placeholder}
+  from-email: ${AWS_FROM_EMAIL:no-reply@mailengine.com}
+  s3:
+    bucket: ${AWS_S3_BUCKET:abraham-tesa-lab-s3}   # Will be set later when bucket name is known
 
 logging:
-    level:
-      org.springframework.security: DEBUG
+  level:
+    org.springframework.security: DEBUG

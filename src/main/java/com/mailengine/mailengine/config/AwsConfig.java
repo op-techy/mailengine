@@ -11,15 +11,9 @@ import software.amazon.awssdk.services.ses.SesClient;
 @Configuration
 public class AwsConfig {
 
-    // Reads from aws.region in application.yaml, defaults to us-east-1 if not set
-    @Value("${aws.region:us-east-1}")
+    @Value("${aws.region:eu-west-1}")
     private String region;
 
-    private DefaultCredentialsProvider credentialsProvider() {
-        return DefaultCredentialsProvider.create();
-    }
-
-    // S3 client — used by S3Service for storing uploaded images and CSV files
     @Bean
     public S3Client s3Client() {
         return S3Client.builder()
@@ -28,12 +22,11 @@ public class AwsConfig {
                 .build();
     }
 
-    // SES client — used by SesEmailSender for sending campaign emails
     @Bean
     public SesClient sesClient() {
         return SesClient.builder()
                 .region(Region.of(region))
-                .credentialsProvider(credentialsProvider())
+                .credentialsProvider(DefaultCredentialsProvider.create())
                 .build();
     }
 }

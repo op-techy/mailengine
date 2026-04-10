@@ -35,16 +35,33 @@ public class AuthController {
     }
 
     /**
-     * Verifies a user's email using the provided token. The token is extracted
-     * from the request body and is used to confirm the user's email address.
+     * Verifies a user's email using a token provided as a query parameter (GET).
+     * This is the endpoint called when the user clicks the verification link in their email.
+     *
+     * @param token the verification token extracted from the URL query string
+     * @return a map containing a success message
+     */
+    @GetMapping("/verify-email")
+    public Map<String, String> verifyEmailGet(@RequestParam("token") String token) {
+        authService.verifyEmail(token);
+        return Map.of("message", "Email verified successfully. You may now log in.");
+    }
+
+    /**
+     * Verifies a user's email using the provided token in the request body (POST).
+     * Kept for backward compatibility or programmatic verification.
      *
      * @param body the request body containing the token required for email verification
      * @return a map containing a success message indicating that the email verification was successful
      */
     @PostMapping("/verify-email")
-    public Map<String, String> verifyEmail(@RequestBody Map<String,String> body) {
-        authService.verifyEmail(body.get("token"));
-        return Map.of("message", "Email verified");
+    public Map<String, String> verifyEmailPost(@RequestBody Map<String, String> body) {
+        String token = body.get("token");
+        if (token == null) {
+            throw new IllegalArgumentException("Token is required");
+        }
+        authService.verifyEmail(token);
+        return Map.of("message", "Email verified successfully. You may now log in.");
     }
 
     /**
