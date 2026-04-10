@@ -23,12 +23,15 @@ import java.util.Map;
 public class TemplateService {
 
     private final TemplateRepository templateRepository;
+    private final S3Service s3Service;   // <-- ADDED: Real S3 service
 
-    // Stub method added by Ahmad for UploadController
+    /**
+     * Uploads an image to S3 and returns the public URL.
+     * Used by the Unlayer drag-and-drop editor via UploadController.
+     */
     public String uploadImage(MultipartFile file) {
-        log.warn("uploadImage called with file '{}' but not implemented. Returning placeholder URL.",
-                file.getOriginalFilename());
-        return "https://placeholder.mailengine.com/images/temp.jpg";
+        log.info("Uploading image to S3: {}", file.getOriginalFilename());
+        return s3Service.uploadFile(file, "templates/images");
     }
 
     private User getCurrentUser() {

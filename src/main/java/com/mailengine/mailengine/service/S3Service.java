@@ -22,7 +22,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-@Profile("!mock-email")   // <-- ADDED: disable in mock-email profile
+//@Profile("!mock-email")   // <-- ADDED: disable in mock-email profile
 public class S3Service {
 
     private final S3Client s3Client;
