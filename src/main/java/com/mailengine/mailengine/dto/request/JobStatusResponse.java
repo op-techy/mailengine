@@ -1,4 +1,4 @@
-package com.mailengine.mailengine.dto.campaign;
+package com.mailengine.mailengine.dto.request;
 
 import com.mailengine.mailengine.entity.enums.JobStatus;
 import lombok.Builder;
