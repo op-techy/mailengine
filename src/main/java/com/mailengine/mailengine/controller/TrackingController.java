@@ -9,20 +9,24 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 /**
- * Handles all public tracking endpoints.
- * These endpoints are hit by email clients and link redirects — NOT browsers.
+ * Handles all public tracking endpoints embedded in outgoing emails.
  *
- * Base path: /track
- * Auth: NONE — these must be publicly accessible with no security filter.
- *       Add them to the permit-all list in SecurityConfig.
+ * <p>Base path: {@code /track}
+ * <p><strong>Auth: NONE</strong> — these endpoints are hit by email clients (not browsers)
+ * and must be in the permit-all list in
+ * {@link com.mailengine.mailengine.security.SecurityConfig}.
  *
- * Three endpoints:
- *   GET /track/open/{pixelToken}        → logs open event, returns 1x1 PNG
- *   GET /track/click/{clickToken}       → logs click event, redirects to original URL
- *   GET /track/unsubscribe/{unsubToken} → marks recipient unsubscribed, shows confirmation
+ * <p>Three endpoints:
+ * <ul>
+ *   <li>{@code GET /track/open/{pixelToken}}  — logs open event, returns 1×1 PNG</li>
+ *   <li>{@code GET /track/click/{clickToken}} — logs click event, 302-redirects to original URL</li>
+ *   <li>{@code GET /track/unsubscribe/{unsubToken}} — marks recipient unsubscribed, shows confirmation HTML</li>
+ * </ul>
  *
- * Keep these endpoints as lean as possible — email clients time out quickly
- * and may retry if the response is slow, causing duplicate events.
+ * <p>Keep these endpoints as lean as possible. Email clients time out quickly
+ * and may retry the request, causing duplicate events. All heavy processing
+ * (GeoIP, User-Agent parsing) happens synchronously in
+ * {@link com.mailengine.mailengine.service.TrackingService} but is designed to be fast.
  */
 @RestController
 @RequestMapping("/track")
@@ -32,14 +36,22 @@ public class TrackingController {
     private final TrackingService trackingService;
 
     /**
-     * Open tracking endpoint.
-     * Embedded in every outgoing email as a 1x1 invisible image:
-     * <img src="https://api.yourapp.com/track/open/{pixelToken}">
+     * Open-tracking pixel endpoint.
      *
-     * When the recipient's email client loads the image, this endpoint fires.
-     * Returns the actual PNG bytes so the email client gets a valid response.
+     * <p>Every outgoing email contains an invisible 1×1 image tag:
+     * <pre>
+     *   &lt;img src="https://api.yourapp.com/track/open/{pixelToken}"
+     *        style="display:none;" /&gt;
+     * </pre>
+     * When the recipient's email client loads the image, this endpoint fires,
+     * logs the open event (with GeoIP + User-Agent), and returns the actual
+     * PNG bytes so the email client gets a valid HTTP 200 response.
      *
-     * GET /track/open/{pixelToken}
+     * <p>GET /track/open/{pixelToken}
+     *
+     * @param pixelToken the unique token identifying this recipient's queued email
+     * @param request    HTTP request — used to extract IP and User-Agent headers
+     * @return a 1×1 transparent PNG image
      */
     @GetMapping("/open/{pixelToken}")
     public ResponseEntity<byte[]> trackOpen(
@@ -53,14 +65,24 @@ public class TrackingController {
     }
 
     /**
-     * Click tracking endpoint.
-     * Every link in outgoing emails is rewritten to pass through here:
-     * <a href="https://api.yourapp.com/track/click/{clickToken}">
+     * Click-tracking redirect endpoint.
      *
-     * When clicked, we log the event and immediately redirect (302) to the
-     * original URL. The recipient never notices the redirect.
+     * <p>Every link in outgoing emails is rewritten to pass through here first:
+     * <pre>
+     *   href="https://api.yourapp.com/track/click/{clickToken}?t={base64EncodedOriginalUrl}"
+     * </pre>
+     * When the recipient clicks a link, this endpoint logs the event and
+     * immediately 302-redirects to the original URL. The recipient never sees
+     * the redirect; they land directly on the destination.
      *
-     * GET /track/click/{clickToken}
+     * <p>The original URL is base64url-encoded in the {@code ?t=} query parameter
+     * because it may contain characters that would break a path segment.
+     *
+     * <p>GET /track/click/{clickToken}
+     *
+     * @param clickToken the unique token identifying this recipient's queued email
+     * @param request    HTTP request — used to read the {@code ?t=} param, IP, and User-Agent
+     * @return 302 redirect to the original URL, or to the homepage if the token is unknown
      */
     @GetMapping("/click/{clickToken}")
     public ResponseEntity<Void> trackClick(
@@ -70,37 +92,44 @@ public class TrackingController {
         String originalUrl = trackingService.handleClick(clickToken, request);
 
         if (originalUrl == null) {
-            // Token not found — redirect to homepage rather than showing an error
+            // Token not found — redirect to homepage rather than returning a 404
             return ResponseEntity.status(HttpStatus.FOUND)
                     .header("Location", "https://mailengine.com")
                     .build();
         }
 
-        // 302 redirect to the original URL
+        // 302 Found — browser follows the Location header automatically
         return ResponseEntity.status(HttpStatus.FOUND)
                 .header("Location", originalUrl)
                 .build();
     }
 
     /**
-     * Unsubscribe endpoint.
-     * Embedded in every outgoing email as the unsubscribe link:
-     * <a href="https://api.yourapp.com/track/unsubscribe/{unsubToken}">Unsubscribe</a>
+     * Unsubscribe endpoint — marks recipient as unsubscribed and shows a confirmation page.
      *
-     * When clicked, the recipient is marked as unsubscribed and shown a
-     * confirmation page. Returns plain HTML — no React needed for this page.
+     * <p>Every outgoing email includes an unsubscribe link:
+     * <pre>
+     *   &lt;a href="https://api.yourapp.com/track/unsubscribe/{unsubToken}"&gt;Unsubscribe&lt;/a&gt;
+     * </pre>
+     * When clicked, the recipient's status is set to UNSUBSCRIBED in the database
+     * and a simple server-rendered HTML confirmation page is returned.
+     * No React or frontend framework is needed for this page.
      *
-     * GET /track/unsubscribe/{unsubToken}
+     * <p>GET /track/unsubscribe/{unsubToken}
+     *
+     * @param unsubToken the unique token identifying this recipient's queued email
+     * @return a plain HTML confirmation page
      */
     @GetMapping(value = "/unsubscribe/{unsubToken}", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> trackUnsubscribe(@PathVariable String unsubToken) {
         String companyName = trackingService.handleUnsubscribe(unsubToken);
 
+        // Fall back to a generic phrase if the company name cannot be resolved
         if (companyName == null) {
             companyName = "this mailing list";
         }
 
-        // Simple server-rendered HTML confirmation page
+        // Minimal, responsive confirmation HTML — no external dependencies
         String html = """
                 <!DOCTYPE html>
                 <html lang="en">

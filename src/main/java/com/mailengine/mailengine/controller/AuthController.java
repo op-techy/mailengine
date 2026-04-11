@@ -12,6 +12,22 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
 
+/**
+ * Handles all authentication-related HTTP requests.
+ *
+ * <p>Base path: {@code /api/auth}
+ * <p>All endpoints in this controller are publicly accessible (no JWT required).
+ * They are listed in the permit-all rules in
+ * {@link com.mailengine.mailengine.security.SecurityConfig}.
+ *
+ * <p>Flows supported:
+ * <ul>
+ *   <li>Registration + email verification</li>
+ *   <li>Login (returns JWT)</li>
+ *   <li>Change password (authenticated user)</li>
+ *   <li>Forgot/reset password (token-based, unauthenticated)</li>
+ * </ul>
+ */
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
@@ -20,12 +36,19 @@ public class AuthController {
     private final AuthService authService;
 
     /**
-     * Registers a new user account with the provided registration details. The user must verify their
-     * email to complete the registration process.
+     * Registers a new company account and its first admin user.
      *
-     * @param request the registration request containing the user details such as email, password,
-     *                and any additional required information
-     * @return a map containing a success message indicating the account creation status
+     * <p>POST /api/auth/register
+     *
+     * <p>Flow:
+     * <ol>
+     *   <li>Creates an {@code Account} (company) and a {@code User} with role ADMIN.</li>
+     *   <li>Sends a verification email with a 24-hour token.</li>
+     *   <li>User must click the link before they can log in.</li>
+     * </ol>
+     *
+     * @param request registration details: name, email, password, companyName
+     * @return 201 Created with a message to check email
      */
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
@@ -35,11 +58,15 @@ public class AuthController {
     }
 
     /**
-     * Verifies a user's email using a token provided as a query parameter (GET).
-     * This is the endpoint called when the user clicks the verification link in their email.
+     * Verifies a user's email address via a GET request (link in email).
      *
-     * @param token the verification token extracted from the URL query string
-     * @return a map containing a success message
+     * <p>GET /api/auth/verify-email?token={token}
+     *
+     * <p>This is the endpoint the verification email links to. The browser opens
+     * it directly, so it must be a GET request.
+     *
+     * @param token the UUID verification token from the email link
+     * @return success message on verification
      */
     @GetMapping("/verify-email")
     public Map<String, String> verifyEmailGet(@RequestParam("token") String token) {
@@ -48,11 +75,14 @@ public class AuthController {
     }
 
     /**
-     * Verifies a user's email using the provided token in the request body (POST).
-     * Kept for backward compatibility or programmatic verification.
+     * Verifies a user's email address via a POST request (programmatic use).
      *
-     * @param body the request body containing the token required for email verification
-     * @return a map containing a success message indicating that the email verification was successful
+     * <p>POST /api/auth/verify-email
+     * <p>Body: {@code { "token": "uuid-token" }}
+     *
+     * @param body request body containing the token
+     * @return success message on verification
+     * @throws IllegalArgumentException if token is missing from the body
      */
     @PostMapping("/verify-email")
     public Map<String, String> verifyEmailPost(@RequestBody Map<String, String> body) {
@@ -65,12 +95,17 @@ public class AuthController {
     }
 
     /**
-     * Authenticates a user using the provided login credentials and generates a response
-     * containing a JWT token along with user details upon successful authentication.
+     * Authenticates a user and returns a JWT token.
      *
-     * @param request the login request containing the user's email and password
-     * @return a ResponseEntity containing the authentication response with the generated token,
-     *         user details, and any relevant metadata
+     * <p>POST /api/auth/login
+     *
+     * <p>Enforces brute-force protection: after 5 consecutive failures from the
+     * same account, the account is locked for 15 minutes.
+     * The error message never reveals whether it was the email or password that
+     * was wrong (prevents account enumeration).
+     *
+     * @param request login credentials: email, password
+     * @return {@link AuthResponse} containing the JWT, user details, and expiry
      */
     @PostMapping("/login")
     public AuthResponse login(@Valid @RequestBody LoginRequest request) {
@@ -78,12 +113,15 @@ public class AuthController {
     }
 
     /**
-     * Handles the process of changing a user's password. The user needs to provide
-     * the current password and a new password that meets the required criteria.
+     * Changes the currently authenticated user's password.
      *
-     * @param request the request containing the current password and the new password
-     *                to update the user's credentials
-     * @return a map containing a message indicating the success of the password change operation
+     * <p>POST /api/auth/change-password
+     *
+     * <p>Requires a valid JWT. The user must supply their current password to
+     * prevent account takeover if an attacker already has a session.
+     *
+     * @param request current password and desired new password
+     * @return success message
      */
     @PostMapping("/change-password")
     public Map<String, String> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
@@ -92,13 +130,15 @@ public class AuthController {
     }
 
     /**
-     * Initiates the forgot password process for a user by accepting their email. If the email exists
-     * in the system, a reset link is sent to it. This endpoint does not reveal whether the email is
-     * valid for security reasons.
+     * Initiates the forgot-password flow by sending a reset link.
      *
-     * @param request the forgot password request containing the email of the user who requires a
-     *                password reset
-     * @return a map containing a message indicating that if the email exists, a reset link has been sent
+     * <p>POST /api/auth/forgot-password
+     *
+     * <p>Always returns the same message regardless of whether the email exists —
+     * this prevents account enumeration (an attacker cannot discover registered emails).
+     *
+     * @param request the user's email address
+     * @return a neutral confirmation message
      */
     @PostMapping("/forgot-password")
     public Map<String, String> forgotPassword(@RequestBody ForgotPasswordRequest request) {
@@ -107,12 +147,14 @@ public class AuthController {
     }
 
     /**
-     * Resets the user's password using the provided reset token and new password. This endpoint
-     * is typically invoked after the user follows a password reset link sent to their email.
+     * Resets the user's password using the token from the reset email.
      *
-     * @param request the request containing the password reset token and the new password
-     *                which must meet the required criteria
-     * @return a map containing a message indicating the success of the password reset operation
+     * <p>POST /api/auth/reset-password
+     *
+     * <p>The token is single-use and expires after 1 hour.
+     *
+     * @param request the reset token and the desired new password
+     * @return success message
      */
     @PostMapping("/reset-password")
     public Map<String, String> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {

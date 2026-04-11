@@ -7,13 +7,17 @@ import org.springframework.stereotype.Component;
 
 import java.io.InputStream;
 import java.net.URL;
-import java.security.*;
+import java.security.Signature;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * Utility class for verifying AWS SNS message signatures.
+ * Ensures webhook requests genuinely originate from AWS.
+ */
 @Slf4j
 @Component
 public class SnsMessageVerifier {
@@ -22,15 +26,15 @@ public class SnsMessageVerifier {
 
     /**
      * Verifies the signature of an SNS message.
+     *
      * @param messageJson the raw JSON payload from SNS
-     * @return true if the signature is valid
+     * @return true if the signature is valid, false otherwise
      */
     public boolean verifySignature(String messageJson) {
         try {
             JsonNode root = objectMapper.readTree(messageJson);
             String type = root.path("Type").asText();
 
-            // SubscriptionConfirmation and Notification messages are signed
             if (!"Notification".equals(type) && !"SubscriptionConfirmation".equals(type)) {
                 return false;
             }
@@ -38,13 +42,9 @@ public class SnsMessageVerifier {
             String signingCertUrl = root.path("SigningCertURL").asText();
             String signature = root.path("Signature").asText();
 
-            // Fetch the certificate
             X509Certificate certificate = loadCertificate(signingCertUrl);
-
-            // Build the string to verify
             String stringToSign = buildStringToSign(root);
 
-            // Verify
             Signature sig = Signature.getInstance("SHA256withRSA");
             sig.initVerify(certificate.getPublicKey());
             sig.update(stringToSign.getBytes(java.nio.charset.StandardCharsets.UTF_8));
