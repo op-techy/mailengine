@@ -41,7 +41,7 @@ aws:
   region: ${AWS_REGION:eu-west-1}
   access-key-id: ${AWS_ACCESS_KEY_ID:placeholder}
   secret-access-key: ${AWS_SECRET_ACCESS_KEY:placeholder}
-  from-email: ${AWS_FROM_EMAIL:no-reply@mailengine.com}
+  from-email: ${AWS_FROM_EMAIL:MailEngine.noreply@univaciti.com}
   s3:
     bucket: ${AWS_S3_BUCKET:abraham-tesa-lab-s3}   # Will be set later when bucket name is known
 
