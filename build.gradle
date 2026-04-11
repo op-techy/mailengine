@@ -53,6 +53,15 @@ dependencies {
     // ── Dev Tools ─────────────────────────────────────────────────────
     developmentOnly 'org.springframework.boot:spring-boot-devtools'
 
+    // Import the BOM to manage AWS SDK versions
+    implementation platform('software.amazon.awssdk:bom:2.25.15')
+
+    // S3 module
+    implementation 'software.amazon.awssdk:s3'
+
+    // SES SDK
+    implementation 'software.amazon.awssdk:ses:2.25.15'
+
     // ── Ahmed's ADDITIONS (BE-3 & BE-4) ─────────────────────────────────
 
     // Rate limiting — controls how fast the worker sends emails to SES (BE-3)
@@ -74,6 +83,13 @@ dependencies {
     // AWS SES SDK — replaces spring-boot-starter-mail for sending
     implementation 'software.amazon.awssdk:ses:2.25.27'
     implementation 'software.amazon.awssdk:sts:2.25.27'
+    implementation 'software.amazon.awssdk:s3:2.25.27'
+    implementation 'software.amazon.awssdk:sns:2.25.27'
+
+    // GeoIP2
+    implementation 'com.maxmind.geoip2:geoip2:4.2.0'
+    // Yauaa (User-Agent analysis)
+    implementation 'nl.basjes.parse.useragent:yauaa:7.28.1'
 
     // ── Test ──────────────────────────────────────────────────────────
     testImplementation 'org.springframework.boot:spring-boot-starter-test'

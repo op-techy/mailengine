@@ -6,61 +6,55 @@ import com.mailengine.mailengine.entity.Template;
 import com.mailengine.mailengine.entity.User;
 import com.mailengine.mailengine.repository.TemplateRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.util.Map;
+
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional
 public class TemplateService {
 
     private final TemplateRepository templateRepository;
+    private final S3Service s3Service;   // <-- ADDED: Real S3 service
 
     /**
-     * Retrieves the currently authenticated user from the security context.
-     *
-     * @return the {@code User} object representing the currently authenticated user.
+     * Uploads an image to S3 and returns the public URL.
+     * Used by the Unlayer drag-and-drop editor via UploadController.
      */
+    public String uploadImage(MultipartFile file) {
+        log.info("Uploading image to S3: {}", file.getOriginalFilename());
+        return s3Service.uploadFile(file, "templates/images");
+    }
+
     private User getCurrentUser() {
         return (User) SecurityContextHolder.getContext()
                 .getAuthentication().getPrincipal();
     }
 
-    /**
-     * Retrieves a paginated list of templates associated with the currently authenticated user's account.
-     *
-     * @param pageable the {@code Pageable} object specifying pagination and sorting information
-     * @return a {@code Page} of {@code TemplateResponse} objects containing details of the templates
-     */
     @Transactional(readOnly = true)
-    public Page<TemplateResponse> getTemplates(Pageable pageable) {
+    public Page<TemplateResponse> getTemplates(String category, Pageable pageable) {
         User currentUser = getCurrentUser();
+        if (category != null && !category.isBlank()) {
+            return templateRepository.findByAccountIdAndCategory(currentUser.getAccount().getId(), category, pageable)
+                    .map(this::toResponse);
+        }
         return templateRepository.findByAccountId(currentUser.getAccount().getId(), pageable)
                 .map(this::toResponse);
     }
 
-    /**
-     * Retrieves a template by its unique identifier.
-     *
-     * @param id the unique identifier of the template to be retrieved
-     * @return a {@code TemplateResponse} object containing the details of the specified template
-     * @throws RuntimeException if no template is found with the given identifier
-     */
     @Transactional(readOnly = true)
     public TemplateResponse getTemplateById(Long id) {
         return toResponse(findOrThrow(id));
     }
 
-    /**
-     * Creates a new template based on the provided request data.
-     *
-     * @param request the {@code CreateTemplateRequest} object containing the details of the template to be created,
-     *                including its name, category, and HTML content
-     * @return a {@code TemplateResponse} object representing the details of the newly created template
-     */
     public TemplateResponse createTemplate(CreateTemplateRequest request) {
         User currentUser = getCurrentUser();
         Template template = new Template();
@@ -72,15 +66,6 @@ public class TemplateService {
         return toResponse(templateRepository.save(template));
     }
 
-    /**
-     * Updates an existing template in the system with the provided details.
-     *
-     * @param id the unique identifier of the template to be updated
-     * @param request the {@code CreateTemplateRequest} object containing the updated details of the template,
-     *                including its name, category, and HTML content
-     * @return a {@code TemplateResponse} object representing the updated template's details
-     * @throws RuntimeException if no template is found with the given identifier
-     */
     public TemplateResponse updateTemplate(Long id, CreateTemplateRequest request) {
         Template template = findOrThrow(id);
         template.setName(request.getName());
@@ -89,40 +74,41 @@ public class TemplateService {
         return toResponse(templateRepository.save(template));
     }
 
-    /**
-     * Deletes a template with the specified unique identifier.
-     *
-     * @param id the unique identifier of the template to be deleted
-     * @throws RuntimeException if no template is found with the given identifier
-     */
+    public TemplateResponse duplicateTemplate(Long id) {
+        Template original = findOrThrow(id);
+        Template copy = new Template();
+        copy.setName(original.getName() + " (Copy)");
+        copy.setCategory(original.getCategory());
+        copy.setHtmlContent(original.getHtmlContent());
+        copy.setAccount(original.getAccount());
+        copy.setCreatedBy(getCurrentUser());
+        return toResponse(templateRepository.save(copy));
+    }
+
+    public String parseUploadedHtml(MultipartFile file) {
+        try {
+            return new String(file.getBytes());
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to parse HTML file", e);
+        }
+    }
+
     public void deleteTemplate(Long id) {
         templateRepository.delete(findOrThrow(id));
     }
 
-    /**
-     * Retrieves a {@code Template} entity by its unique identifier or throws an exception if it is not found.
-     *
-     * @param id the unique identifier of the template to be retrieved
-     * @return the {@code Template} entity associated with the given identifier
-     * @throws RuntimeException if no template is found with the specified identifier
-     */
     private Template findOrThrow(Long id) {
         return templateRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Template not found"));
     }
 
-    /**
-     * Converts a {@code Template} entity into a {@code TemplateResponse} DTO.
-     *
-     * @param template the {@code Template} entity to be converted
-     * @return a {@code TemplateResponse} object containing the details of the provided template
-     */
     private TemplateResponse toResponse(Template template) {
         return new TemplateResponse(
                 template.getId(),
                 template.getName(),
                 template.getCategory(),
                 template.getHtmlContent(),
+                Map.of(), // placeholder for variables map
                 template.getThumbnailUrl(),
                 template.getCreatedBy() != null ? template.getCreatedBy().getName() : null,
                 template.getCreatedAt(),

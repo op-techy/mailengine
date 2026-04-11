@@ -13,7 +13,28 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.util.List;
+
+/**
+ * Spring Security configuration for the MailEngine API.
+ *
+ * <p>Security model:
+ * <ul>
+ *   <li>JWT-based, stateless authentication — no server-side sessions.</li>
+ *   <li>The {@link JwtAuthFilter} runs before Spring's authentication filter,
+ *       extracts the JWT from the {@code Authorization: Bearer ...} header,
+ *       validates it, and populates the {@code SecurityContext}.</li>
+ *   <li>Public endpoints (auth, tracking, webhooks, Swagger) are permit-all.</li>
+ *   <li>All other endpoints require a valid JWT.</li>
+ * </ul>
+ *
+ * <p>Passwords are hashed with BCrypt (work factor 10 by default), which is
+ * suitable for production use.
+ */
 @Configuration
 @EnableWebSecurity
 @RequiredArgsConstructor
@@ -22,44 +43,80 @@ public class SecurityConfig {
     private final JwtAuthFilter jwtAuthFilter;
 
     /**
-     * Configures the security filter chain for the application using the provided {@link HttpSecurity}.
-     * This method customizes the security settings, such as disabling CSRF, form login, and HTTP Basic authentication,
-     * setting the session management policy to stateless, and defining security rules for HTTP request authorization.
-     * Additionally, it adds a {@link JwtAuthFilter} before the {@link UsernamePasswordAuthenticationFilter}.
+     * Configures CORS at the Spring Security layer.
      *
-     * @param http the {@link HttpSecurity} instance used to configure security for the application.
-     *             This includes defining the security filters, session management, and request authorization rules.
-     * @return the built {@link SecurityFilterChain} that defines the security configuration for the application.
-     * @throws Exception if an error occurs while configuring the {@link HttpSecurity}.
+     * <p>This is separate from the MVC-level {@link com.mailengine.mailengine.config.CorsConfig}
+     * and ensures that pre-flight OPTIONS requests are handled before they hit the
+     * JWT filter (which would reject them with a 401).
+     *
+     * <p><strong>Production:</strong> Replace {@code "*"} with your frontend domain.
+     *
+     * @return a CORS configuration source applied to all paths
+     */
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration configuration = new CorsConfiguration();
+        configuration.setAllowedOrigins(List.of("*")); // Restrict in production
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
+        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setAllowCredentials(false); // Cannot be true with allowedOrigins("*")
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", configuration);
+        return source;
+    }
+
+    /**
+     * Defines the security filter chain: which endpoints are public, which require
+     * authentication, and how JWT authentication is applied.
+     *
+     * <p>Permit-all routes:
+     * <ul>
+     *   <li>{@code /api/auth/**} — registration, login, email verification, password reset</li>
+     *   <li>{@code /track/**}   — open/click/unsubscribe tracking (hit by email clients)</li>
+     *   <li>{@code /webhooks/**} — AWS SNS SES event webhook (hit by Amazon)</li>
+     *   <li>{@code /v3/api-docs/**}, {@code /swagger-ui/**} — Swagger documentation</li>
+     *   <li>{@code /error}      — Spring Boot error page</li>
+     * </ul>
+     *
+     * @param http the {@link HttpSecurity} builder
+     * @return the configured security filter chain
+     * @throws Exception if configuration fails
      */
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
-                .csrf(AbstractHttpConfigurer :: disable)
-                .formLogin(AbstractHttpConfigurer :: disable)
-                .httpBasic(AbstractHttpConfigurer :: disable)
-                .sessionManagement( session -> session
-                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
-                )
+                .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+                .csrf(AbstractHttpConfigurer::disable)       // REST APIs don't use CSRF tokens
+                .formLogin(AbstractHttpConfigurer::disable)  // No form-based login
+                .httpBasic(AbstractHttpConfigurer::disable)  // No HTTP Basic auth
+                .sessionManagement(session -> session
+                        // Stateless — no HttpSession; JWT is re-validated on every request
+                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/api/auth/**"
-                                , "/v3/api-docs/**"
-                                , "/swagger-ui/**"
-                                , "/swagger-ui.html").permitAll()
-                        .requestMatchers("/error").permitAll()
-                        .anyRequest().authenticated()
+                        .requestMatchers(
+                                "/api/auth/**",
+                                "/track/**",          // Open, click, unsubscribe — no auth
+                                "/webhooks/**",       // AWS SNS — no auth
+                                "/v3/api-docs/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/error"
+                        ).permitAll()
+                        .anyRequest().authenticated() // Everything else requires a valid JWT
                 )
+                // Run JWT validation before Spring's default username/password filter
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
 
     /**
-     * Defines a bean for the {@link PasswordEncoder} to be used in the application for encoding passwords.
-     * The implementation returned is {@link BCryptPasswordEncoder}, which provides a secure mechanism
-     * for hashing and verifying passwords.
+     * Registers BCrypt as the application's password encoder.
+     * Used by {@link com.mailengine.mailengine.service.AuthService} for hashing
+     * and by Spring Security for verification.
      *
-     * @return an instance of {@link BCryptPasswordEncoder} to handle password encoding and decoding.
+     * @return a {@link BCryptPasswordEncoder} with default strength (10 rounds)
      */
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -67,19 +124,17 @@ public class SecurityConfig {
     }
 
     /**
-     * Configures and provides an instance of {@link AuthenticationManager}, which is used for managing
-     * authentication in the application. The {@link AuthenticationManager} is retrieved from the
-     * provided {@link AuthenticationConfiguration}.
+     * Exposes the {@link AuthenticationManager} as a bean so
+     * {@link com.mailengine.mailengine.service.AuthService} can programmatically
+     * authenticate users during login.
      *
-     * @param config the {@link AuthenticationConfiguration} instance that contains the authentication
-     *               manager configuration for the application.
-     * @return an instance of {@link AuthenticationManager} retrieved from the provided
-     *         {@link AuthenticationConfiguration}.
-     * @throws Exception if there is an error while retrieving the {@link AuthenticationManager}.
+     * @param config auto-configured by Spring Security
+     * @return the application's authentication manager
+     * @throws Exception if retrieval fails
      */
     @Bean
     public AuthenticationManager authenticationManager(AuthenticationConfiguration config)
-        throws Exception {
+            throws Exception {
         return config.getAuthenticationManager();
-        }
+    }
 }

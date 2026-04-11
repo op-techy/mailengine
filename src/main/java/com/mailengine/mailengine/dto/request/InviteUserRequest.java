@@ -12,6 +12,9 @@ import lombok.NoArgsConstructor;
 public class InviteUserRequest {
 
     @NotBlank
+    private String name;
+
+    @NotBlank
     @Email(message = "Please enter a valid email address")
     private String email;
 

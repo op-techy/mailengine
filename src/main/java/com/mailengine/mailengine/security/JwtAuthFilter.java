@@ -17,6 +17,26 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 
+/**
+ * Spring Security filter that extracts and validates the JWT on every HTTP request.
+ *
+ * <p>This filter runs once per request (extends {@link OncePerRequestFilter}),
+ * before Spring's built-in {@code UsernamePasswordAuthenticationFilter}.
+ *
+ * <p>Flow:
+ * <ol>
+ *   <li>Read the {@code Authorization: Bearer {token}} header.</li>
+ *   <li>If absent or not a Bearer token → skip and let the request through
+ *       (public endpoints will be served; protected endpoints will be rejected
+ *       later by the authorization rules in {@link SecurityConfig}).</li>
+ *   <li>Validate the JWT using {@link JwtService}.</li>
+ *   <li>Look up the user by ID extracted from the token subject.</li>
+ *   <li>Set the {@link org.springframework.security.core.Authentication} in
+ *       the {@link SecurityContextHolder} so the rest of the application
+ *       can access the authenticated user via
+ *       {@code SecurityContextHolder.getContext().getAuthentication().getPrincipal()}.</li>
+ * </ol>
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -26,20 +46,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private final UserRepository userRepository;
 
     /**
-     * Processes the incoming HTTP request to handle JWT authentication. This filter checks
-     * for the presence of a JWT in the "Authorization" header, validates the token, and sets
-     * the corresponding authentication context for the user if the token is valid.
-     * If the token is invalid or absent, the filter allows the request to proceed without
-     * setting the authentication context.
+     * Core filter logic — validates the JWT and populates the security context.
      *
-     * @param request the incoming {@link HttpServletRequest} instance that carries
-     *                the HTTP request details, including headers and body.
-     * @param response the {@link HttpServletResponse} instance used to send a response
-     *                 back to the client.
-     * @param filterChain the {@link FilterChain} instance that allows the request to proceed
-     *                    through the rest of the filter chain.
-     * @throws ServletException if an issue occurs during the filtering process.
-     * @throws IOException if an IO error occurs while processing the request or response.
+     * @param request     the incoming HTTP request
+     * @param response    the HTTP response (not modified by this filter)
+     * @param filterChain the remaining filter chain to invoke
+     * @throws ServletException if a servlet error occurs
+     * @throws IOException      if an I/O error occurs
      */
     @Override
     protected void doFilterInternal(
@@ -49,40 +62,48 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
 
         final String authHeader = request.getHeader("Authorization");
-        log.info("Auth header received: {}", authHeader);
 
-        final String jwt;
-
-        final String userId;
-
-        final User user;
-
+        // No Authorization header or not a Bearer token — skip JWT processing
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             filterChain.doFilter(request, response);
             return;
         }
-        jwt = authHeader.substring(7);
-        try{
-            userId = jwtService.extractUserId(jwt);
-            user = userRepository.findById(Long.parseLong(userId)).orElseThrow(() -> new RuntimeException("User not found"));
-            if (jwtService.isTokenValid(jwt)) {
-                UsernamePasswordAuthenticationToken authToken =
-                        new UsernamePasswordAuthenticationToken(
-                                user,
-                                null,
-                                user.getAuthorities()
-                        );
-                authToken.setDetails(
-                        new WebAuthenticationDetailsSource().buildDetails(request)
-                );
-                SecurityContextHolder.getContext().setAuthentication(authToken);
-                log.info("Authentication set for user: {}", user.getEmail());
-                log.info("Authorities: {}", authToken.getAuthorities());
-            }
-        } catch (Exception e){
-            logger.warn("JWT authentication failed: {}",e);
-        }
-        filterChain.doFilter(request, response);
 
+        // Already authenticated (e.g. by a previous filter in the chain) — skip
+        if (SecurityContextHolder.getContext().getAuthentication() != null) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        // Extract the token (everything after "Bearer ")
+        final String jwt = authHeader.substring(7);
+
+        try {
+            if (!jwtService.isTokenValid(jwt)) {
+                // Invalid or expired token — continue without setting authentication.
+                // The authorization rules will reject the request if the endpoint requires auth.
+                filterChain.doFilter(request, response);
+                return;
+            }
+
+            // Extract user ID from token subject and look up the user
+            String userId = jwtService.extractUserId(jwt);
+            User user = userRepository.findById(Long.parseLong(userId))
+                    .orElseThrow(() -> new RuntimeException("User not found"));
+
+            // Populate the SecurityContext so controllers can call getAuthentication().getPrincipal()
+            UsernamePasswordAuthenticationToken authentication =
+                    new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
+            authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+            SecurityContextHolder.getContext().setAuthentication(authentication);
+
+            log.debug("Authenticated user: {} role: {}", user.getEmail(), user.getRole());
+
+        } catch (Exception e) {
+            // Log but don't throw — let the request continue without authentication
+            log.debug("JWT authentication failed for {}: {}", request.getRequestURI(), e.getMessage());
+        }
+
+        filterChain.doFilter(request, response);
     }
 }

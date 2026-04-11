@@ -13,19 +13,31 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+
 /**
- * Handles all tracking events triggered by recipient interactions.
+ * Handles all email engagement tracking events triggered by recipient interactions.
  *
- * Three types of events are processed here:
- *   - Open  → recipient's email client loads the tracking pixel
- *   - Click → recipient clicks a tracked link
- *   - Unsub → recipient clicks the unsubscribe link
+ * <p>Three types of events are processed:
+ * <ul>
+ *   <li><strong>Open</strong> — recipient's email client loads the invisible 1×1 tracking pixel.</li>
+ *   <li><strong>Click</strong> — recipient clicks a rewritten link which passes through
+ *       our redirect endpoint before reaching the original destination.</li>
+ *   <li><strong>Unsubscribe</strong> — recipient clicks the unsubscribe link, marking
+ *       them as unsubscribed so they never receive another email.</li>
+ * </ul>
  *
- * These endpoints are public (no auth) and must respond as fast as possible
- * since they are hit by email clients, not browsers. Keep logic minimal.
+ * <p>Every event is enriched with:
+ * <ul>
+ *   <li>The client IP address (respecting X-Forwarded-For for proxied requests)</li>
+ *   <li>Country and city via {@link GeoIpService} (MaxMind GeoLite2)</li>
+ *   <li>Device type, OS, and email client via {@link UserAgentParserService} (Yauaa)</li>
+ *   <li>Apple Mail proxy detection (flags artificial opens caused by iOS privacy protection)</li>
+ * </ul>
  *
- * GeoIP and User-Agent parsing are done here to enrich tracking events
- * with location, device type, email client, and OS information.
+ * <p><strong>Keep these methods fast.</strong> They run on HTTP requests from email clients
+ * which have short timeouts and may retry, causing duplicate events.
  */
 @Slf4j
 @Service
@@ -35,9 +47,16 @@ public class TrackingService {
     private final EmailQueueRepository emailQueueRepository;
     private final TrackingEventRepository trackingEventRepository;
     private final RecipientRepository recipientRepository;
+    private final GeoIpService geoIpService;
+    private final UserAgentParserService userAgentParserService;
 
-    // The 1x1 transparent PNG bytes returned by the open tracking endpoint.
-    // Hardcoded as a byte array so we never read from disk on every request.
+    /**
+     * Hard-coded bytes for a 1×1 transparent PNG pixel.
+     *
+     * <p>Stored as a constant so it is never read from disk on each request.
+     * This is the minimal valid PNG: 1px × 1px, RGB colour mode, IDAT data for
+     * a single transparent pixel, followed by the IEND chunk.
+     */
     private static final byte[] TRACKING_PIXEL = new byte[]{
             (byte)0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
             0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -51,17 +70,28 @@ public class TrackingService {
             (byte)0x82
     };
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // OPEN TRACKING
+    // ─────────────────────────────────────────────────────────────────────────
+
     /**
-     * Processes an email open event.
-     * Called when the recipient's email client loads the tracking pixel.
-     * Returns the 1x1 transparent PNG so the email client gets a valid image.
+     * Processes an email open event and returns the tracking pixel PNG.
      *
-     * @param pixelToken unique token identifying this recipient's email
-     * @param request    HTTP request — used to extract IP and User-Agent
-     * @return the tracking pixel bytes
+     * <p>Called when the recipient's email client loads the invisible image embedded
+     * in the email. The token identifies which queued email was opened.
+     *
+     * <p>Apple Mail Privacy Protection (iOS 15+) pre-fetches all images before
+     * the user opens the email, inflating open rates by ~15-20%. This method
+     * detects Apple proxy opens ({@code isAppleProxy = true}) so analytics can
+     * report both raw and adjusted open rates.
+     *
+     * @param pixelToken unique UUID identifying the queued email; embedded in the pixel URL
+     * @param request    HTTP request — used to extract the client IP and User-Agent
+     * @return the 1×1 transparent PNG bytes so the email client gets a valid HTTP 200
      */
     @Transactional
     public byte[] handleOpen(String pixelToken, HttpServletRequest request) {
+        // Use ifPresent so we silently ignore expired or unknown tokens
         emailQueueRepository.findByPixelToken(pixelToken).ifPresent(queued -> {
             String ipAddress = extractIp(request);
             String userAgent = request.getHeader("User-Agent");
@@ -75,38 +105,59 @@ public class TrackingService {
             event.setUserAgent(userAgent);
             event.setIsAppleProxy(isAppleProxy);
 
-            // TODO: wire in GeoIP and Yauaa parsing once confirmed working
-            // event.setGeoCountry(geoIpService.getCountry(ipAddress));
-            // event.setGeoCity(geoIpService.getCity(ipAddress));
-            // event.setDeviceType(userAgentParser.getDeviceType(userAgent));
-            // event.setEmailClient(userAgentParser.getEmailClient(userAgent));
-            // event.setOs(userAgentParser.getOs(userAgent));
+            // Enrich with location and device data for analytics
+            enrichEventWithGeoAndDevice(event, ipAddress, userAgent);
 
             trackingEventRepository.save(event);
-            log.info("Open tracked for campaign {} recipient {}",
-                    queued.getCampaign() != null ? queued.getCampaign().getId() : "unknown",
-                    queued.getRecipient() != null ? queued.getRecipient().getId() : "unknown");
+            log.debug("Open tracked: campaign={}, recipient={}, appleProxy={}",
+                    queued.getCampaign() != null ? queued.getCampaign().getId() : "?",
+                    queued.getRecipient() != null ? queued.getRecipient().getId() : "?",
+                    isAppleProxy);
         });
 
+        // Always return the pixel — even if the token was not found — so the
+        // email client gets a valid response and doesn't trigger a retry
         return TRACKING_PIXEL;
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // CLICK TRACKING
+    // ─────────────────────────────────────────────────────────────────────────
+
     /**
-     * Processes a link click event.
-     * Called when the recipient clicks a tracked link.
-     * Returns the original URL so the controller can redirect to it.
+     * Processes a link click event and returns the original URL to redirect to.
      *
-     * @param clickToken unique token identifying which link was clicked
-     * @param request    HTTP request — used to extract IP and User-Agent
-     * @return the original URL to redirect to, or null if token not found
+     * <p>Every outgoing link is rewritten by
+     * {@link CampaignSendingService#rewriteLinksForClickTracking} to pass through here:
+     * <pre>
+     *   /track/click/{clickToken}?t={base64url(originalUrl)}
+     * </pre>
+     * The {@code ?t=} parameter carries the original URL, base64url-encoded so it
+     * survives URL encoding. This method decodes it and returns the original URL
+     * so the controller can issue a 302 redirect.
+     *
+     * @param clickToken unique UUID identifying the queued email
+     * @param request    HTTP request — used to extract the {@code ?t=} param, IP, and UA
+     * @return the original URL to redirect to, or a fallback homepage URL
      */
     @Transactional
     public String handleClick(String clickToken, HttpServletRequest request) {
         EmailQueue queued = emailQueueRepository.findByClickToken(clickToken).orElse(null);
 
+        // Decode the original URL from the ?t= query parameter
+        String encodedUrl = request.getParameter("t");
+        String originalUrl = decodeUrl(encodedUrl);
+
         if (queued == null) {
             log.warn("Click token not found: {}", clickToken);
-            return null;
+            // Still redirect to the decoded URL if we have it — the user clicked a
+            // real link even if the token lookup failed
+            return originalUrl != null ? originalUrl : "https://mailengine.com";
+        }
+
+        if (originalUrl == null) {
+            log.warn("Missing or invalid 't' parameter for click token: {}", clickToken);
+            originalUrl = "https://mailengine.com";
         }
 
         String ipAddress = extractIp(request);
@@ -119,83 +170,143 @@ public class TrackingService {
         event.setIpAddress(ipAddress);
         event.setUserAgent(userAgent);
         event.setIsAppleProxy(false);
+        event.setLinkUrl(originalUrl); // Store the clicked URL for link-performance analytics
+
+        enrichEventWithGeoAndDevice(event, ipAddress, userAgent);
 
         trackingEventRepository.save(event);
-        log.info("Click tracked for campaign {} recipient {}",
-                queued.getCampaign() != null ? queued.getCampaign().getId() : "unknown",
-                queued.getRecipient() != null ? queued.getRecipient().getId() : "unknown");
+        log.debug("Click tracked: campaign={}, recipient={}, url={}",
+                queued.getCampaign() != null ? queued.getCampaign().getId() : "?",
+                queued.getRecipient() != null ? queued.getRecipient().getId() : "?",
+                originalUrl);
 
-        // TODO: replace with actual original URL once send pipeline stores it per link
-        return "https://mailengine.com";
+        return originalUrl;
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // UNSUBSCRIBE HANDLING
+    // ─────────────────────────────────────────────────────────────────────────
+
     /**
-     * Processes an unsubscribe request.
-     * Marks the recipient as unsubscribed so they are never emailed again.
-     * Called when the recipient clicks the unsubscribe link in an email.
+     * Marks a recipient as unsubscribed and logs the event.
      *
-     * @param unsubToken unique token identifying the recipient
-     * @return the company name to display on the confirmation page
+     * <p>Once unsubscribed, the recipient will never be included in future campaigns.
+     * The {@link CampaignSendingService#collectEligibleRecipients} method filters
+     * out any recipient whose status is not {@code active}.
+     *
+     * @param unsubToken unique UUID identifying the queued email
+     * @return the company name to display on the confirmation page, or {@code null}
+     *         if the token was not found
      */
     @Transactional
     public String handleUnsubscribe(String unsubToken) {
         EmailQueue queued = emailQueueRepository.findByUnsubToken(unsubToken).orElse(null);
 
         if (queued == null) {
-            log.warn("Unsub token not found: {}", unsubToken);
+            log.warn("Unsubscribe token not found: {}", unsubToken);
             return null;
         }
 
-        // Guard: only update status if recipient exists on this queue row
         Recipient recipient = queued.getRecipient();
         if (recipient != null) {
             recipient.setStatus(RecipientStatus.unsubscribed);
             recipientRepository.save(recipient);
+            log.info("Recipient {} unsubscribed from campaign {}",
+                    recipient.getId(),
+                    queued.getCampaign() != null ? queued.getCampaign().getId() : "?");
         }
 
-        // Log the unsubscribe event for analytics regardless of recipient being null
+        // Log the unsubscribe event regardless of whether the recipient was found
         TrackingEvent event = new TrackingEvent();
         event.setCampaign(queued.getCampaign());
         event.setRecipient(recipient);
         event.setEventType("unsubscribe");
         trackingEventRepository.save(event);
 
-        log.info("Recipient {} unsubscribed from campaign {}",
-                recipient != null ? recipient.getId() : "unknown",
-                queued.getCampaign() != null ? queued.getCampaign().getId() : "unknown");
-
-        // Return account company name to display on the confirmation page.
-        // Falls back to null if campaign or account is missing — controller handles this.
+        // Return the company name for the confirmation page
         if (queued.getCampaign() != null && queued.getCampaign().getAccount() != null) {
             return queued.getCampaign().getAccount().getCompanyName();
         }
         return null;
     }
 
-    // ── Private helpers ────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────────────────
+    // PRIVATE HELPERS
+    // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Extracts the real client IP address from the request.
-     * Checks X-Forwarded-For first since requests may come through a proxy or CDN.
-     * Falls back to getRemoteAddr() if no forwarded header is present.
+     * Populates GeoIP (country, city) and User-Agent (device, OS, email client)
+     * fields on the given event using the injected service dependencies.
+     *
+     * @param event     the tracking event to enrich in place
+     * @param ipAddress client IP address
+     * @param userAgent raw User-Agent header value
+     */
+    private void enrichEventWithGeoAndDevice(TrackingEvent event,
+                                              String ipAddress,
+                                              String userAgent) {
+        if (ipAddress != null && !ipAddress.isEmpty()) {
+            event.setGeoCountry(geoIpService.getCountryCode(ipAddress));
+            event.setGeoCity(geoIpService.getCity(ipAddress));
+        }
+        if (userAgent != null && !userAgent.isEmpty()) {
+            event.setDeviceType(userAgentParserService.getDeviceType(userAgent));
+            event.setOs(userAgentParserService.getOperatingSystem(userAgent));
+            event.setEmailClient(userAgentParserService.getEmailClient(userAgent));
+        }
+    }
+
+    /**
+     * Extracts the real client IP address, honouring the {@code X-Forwarded-For}
+     * header set by reverse proxies and CDNs. The first IP in the chain is the
+     * original client — subsequent IPs are intermediate proxies.
+     *
+     * @param request the HTTP request
+     * @return the client IP address string
      */
     private String extractIp(HttpServletRequest request) {
         String forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isEmpty()) {
-            // X-Forwarded-For can contain a chain of IPs — the first one is the real client
             return forwarded.split(",")[0].trim();
         }
         return request.getRemoteAddr();
     }
 
     /**
-     * Detects whether the open event came from Apple Mail's image pre-fetcher.
-     * Apple Mail Privacy Protection pre-loads all images automatically, which
-     * inflates open rates by 15-20%. We flag these so analytics can show
-     * both raw and adjusted open rates.
+     * Detects whether an open event was triggered by Apple Mail Privacy Protection.
+     *
+     * <p>Since iOS 15, Apple Mail pre-fetches all email images through Apple's
+     * proxy before the user opens the email. This artificially inflates open rates
+     * by 15-20%. We detect these by checking the User-Agent string.
+     *
+     * @param userAgent the raw User-Agent header value
+     * @return {@code true} if the request appears to be Apple's proxy
      */
     private boolean isAppleMailProxy(String userAgent) {
         if (userAgent == null) return false;
         return userAgent.contains("Apple") && userAgent.contains("Mail");
+    }
+
+    /**
+     * Decodes a base64url-encoded URL string back to its original form.
+     *
+     * <p>{@link CampaignSendingService} encodes original URLs using
+     * {@code Base64.getUrlEncoder().withoutPadding()} before embedding them in
+     * click-tracking links. This method reverses that encoding.
+     *
+     * @param encoded the base64url string from the {@code ?t=} query parameter
+     * @return the decoded UTF-8 URL string, or {@code null} if input is null/blank/malformed
+     */
+    private String decodeUrl(String encoded) {
+        if (encoded == null || encoded.isBlank()) {
+            return null;
+        }
+        try {
+            byte[] decodedBytes = Base64.getUrlDecoder().decode(encoded);
+            return new String(decodedBytes, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            log.warn("Failed to decode base64url string: {}", encoded);
+            return null;
+        }
     }
 }
