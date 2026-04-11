@@ -1,6 +1,8 @@
 spring:
   application:
     name: mailengine
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:}
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -10,18 +12,13 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: none
-<<<<<<< HEAD
-    show-sql: true
-=======
     show-sql: false
->>>>>>> Ahmed_Branch
     properties:
       hibernate:
         format_sql: true
   flyway:
     enabled: true
     locations: classpath:db/migration
-  # SMTP Configuration (added)
   mail:
     host: ${MAIL_HOST}
     port: ${MAIL_PORT}
@@ -33,6 +30,15 @@ spring:
           auth: true
           starttls:
             enable: true
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+  # Ope's AWS SES Config (requires these property names)
+  aws:
+    region: ${AWS_REGION}
+    access-key-id: ${AWS_ACCESS_KEY_ID}
+    secret-access-key: ${AWS_SECRET_ACCESS_KEY}
 
 jwt:
   secret: ${JWT_SECRET}
@@ -40,6 +46,9 @@ jwt:
 
 app:
   base-url: ${APP_BASE_URL}
+  sending:
+    batch-size: 20
+    delay-ms: 3000
 
 aws:
   region: ${AWS_REGION}
@@ -50,10 +59,5 @@ aws:
     bucket: ${AWS_S3_BUCKET}
 
 logging:
-<<<<<<< HEAD
-    level:
-      org.springframework.security: DEBUG
-=======
   level:
     org.springframework.security: DEBUG
->>>>>>> Ahmed_Branch
