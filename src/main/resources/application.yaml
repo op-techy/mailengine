@@ -19,8 +19,8 @@ spring:
     locations: classpath:db/migration
   # SMTP Configuration (added)
   mail:
-    host: ${MAIL_HOST:smtp.gmail.com}
-    port: ${MAIL_PORT:587}
+    host: ${MAIL_HOST}
+    port: ${MAIL_PORT}
     username: ${MAIL_USERNAME}
     password: ${MAIL_PASSWORD}
     properties:
@@ -35,15 +35,15 @@ jwt:
   expiration: ${JWT_EXPIRATION}
 
 app:
-  base-url: ${APP_BASE_URL:http://localhost:8080}
+  base-url: ${APP_BASE_URL}
 
 aws:
-  region: ${AWS_REGION:eu-west-1}
-  access-key-id: ${AWS_ACCESS_KEY_ID:placeholder}
-  secret-access-key: ${AWS_SECRET_ACCESS_KEY:placeholder}
-  from-email: ${AWS_FROM_EMAIL:MailEngine.noreply@univaciti.com}
+  region: ${AWS_REGION}
+  access-key-id: ${AWS_ACCESS_KEY_ID}
+  secret-access-key: ${AWS_SECRET_ACCESS_KEY}
+  from-email: ${AWS_FROM_EMAIL}
   s3:
-    bucket: ${AWS_S3_BUCKET:abraham-tesa-lab-s3}   # Will be set later when bucket name is known
+    bucket: ${AWS_S3_BUCKET}
 
 logging:
   level:
