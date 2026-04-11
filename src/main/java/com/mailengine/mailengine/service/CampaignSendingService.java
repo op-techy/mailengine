@@ -1,6 +1,6 @@
 package com.mailengine.mailengine.service;
 
-import com.mailengine.mailengine.dto.campaign.JobStatusResponse;
+import com.mailengine.mailengine.dto.request.JobStatusResponse;
 import com.mailengine.mailengine.entity.*;
 import com.mailengine.mailengine.entity.enums.*;
 import com.mailengine.mailengine.repository.*;
