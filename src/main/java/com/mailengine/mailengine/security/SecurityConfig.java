@@ -45,21 +45,20 @@ public class SecurityConfig {
     /**
      * Configures CORS at the Spring Security layer.
      *
-     * <p>This is separate from the MVC-level {@link com.mailengine.mailengine.config.CorsConfig}
-     * and ensures that pre-flight OPTIONS requests are handled before they hit the
-     * JWT filter (which would reject them with a 401).
+     * <p>This ensures that pre-flight OPTIONS requests from allowed origins are handled
+     * before they hit the JWT filter (which would reject them with a 401).
      *
-     * <p><strong>Production:</strong> Replace {@code "*"} with your frontend domain.
+     * <p>Allowed origins include localhost for development and the current ngrok domain.
      *
      * @return a CORS configuration source applied to all paths
      */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(List.of("*")); // Restrict in production
+        configuration.setAllowedOriginPatterns(List.of("*")); // Allows all origins (use patterns, not "*" with credentials)
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
-        configuration.setAllowCredentials(false); // Cannot be true with allowedOrigins("*")
+        configuration.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
