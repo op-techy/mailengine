@@ -101,7 +101,8 @@ public class SecurityConfig {
                                 "/swagger-ui/**",
                                 "/swagger-ui.html",
                                 "/error",
-                                "/actuator/health"
+                                "/actuator/health",
+                                "/ready"
                         ).permitAll()
                         .anyRequest().authenticated() // Everything else requires a valid JWT
                 )
