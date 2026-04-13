@@ -71,6 +71,9 @@ aws:
   s3:
     bucket: ${AWS_S3_BUCKET}
 
+ipinfo:
+  token: ${IPINFO_TOKEN}
+
 logging:
   level:
     org.springframework.security: DEBUG

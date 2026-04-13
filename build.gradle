@@ -67,8 +67,8 @@ dependencies {
     // Rate limiting — controls how fast the worker sends emails to SES (BE-3)
     implementation 'com.bucket4j:bucket4j-core:8.10.1'
 
-    // GeoIP — converts an IP address to country + city on open/click events (BE-4)
-    implementation 'com.maxmind.geoip2:geoip2:4.2.0'
+    // IPinfo — converts an IP address to country + city on open/click events (BE-4)
+    implementation 'io.ipinfo:ipinfo-spring:0.3.1'
 
     // User-Agent parsing — detects device type, email client, OS from request headers (BE-4)
     implementation 'nl.basjes.parse.useragent:yauaa:7.28.1'

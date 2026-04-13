@@ -7,6 +7,7 @@ import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import com.mailengine.mailengine.repository.EmailQueueRepository;
 import com.mailengine.mailengine.repository.RecipientRepository;
 import com.mailengine.mailengine.repository.TrackingEventRepository;
+import io.ipinfo.api.model.IPResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,7 +32,7 @@ import java.util.Base64;
  * <p>Every event is enriched with:
  * <ul>
  *   <li>The client IP address (respecting X-Forwarded-For for proxied requests)</li>
- *   <li>Country and city via {@link GeoIpService} (MaxMind GeoLite2)</li>
+ *   <li>Country and city via {@link GeoIpService} (IPinfo API)</li>
  *   <li>Device type, OS, and email client via {@link UserAgentParserService} (Yauaa)</li>
  *   <li>Apple Mail proxy detection (flags artificial opens caused by iOS privacy protection)</li>
  * </ul>
@@ -70,9 +71,9 @@ public class TrackingService {
             (byte)0x82
     };
 
-    // ─────────────────────────────────────────────────────────────────────────
+    // ————————————————————————————————————————————————————————————————————————
     // OPEN TRACKING
-    // ─────────────────────────────────────────────────────────────────────────
+    // ————————————————————————————————————————————————————————————————————————
 
     /**
      * Processes an email open event and returns the tracking pixel PNG.
@@ -120,9 +121,9 @@ public class TrackingService {
         return TRACKING_PIXEL;
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
+    // ————————————————————————————————————————————————————————————————————————
     // CLICK TRACKING
-    // ─────────────────────────────────────────────────────────────────────────
+    // ————————————————————————————————————————————————————————————————————————
 
     /**
      * Processes a link click event and returns the original URL to redirect to.
@@ -183,9 +184,9 @@ public class TrackingService {
         return originalUrl;
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
+    // ————————————————————————————————————————————————————————————————————————
     // UNSUBSCRIBE HANDLING
-    // ─────────────────────────────────────────────────────────────────────────
+    // ————————————————————————————————————————————————————————————————————————
 
     /**
      * Marks a recipient as unsubscribed and logs the event.
@@ -230,9 +231,9 @@ public class TrackingService {
         return null;
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
+    // ————————————————————————————————————————————————————————————————————————
     // PRIVATE HELPERS
-    // ─────────────────────────────────────────────────────────────────────────
+    // ————————————————————————————————————————————————————————————————————————
 
     /**
      * Populates GeoIP (country, city) and User-Agent (device, OS, email client)
@@ -243,11 +244,14 @@ public class TrackingService {
      * @param userAgent raw User-Agent header value
      */
     private void enrichEventWithGeoAndDevice(TrackingEvent event,
-                                              String ipAddress,
-                                              String userAgent) {
+                                             String ipAddress,
+                                             String userAgent) {
         if (ipAddress != null && !ipAddress.isEmpty()) {
-            event.setGeoCountry(geoIpService.getCountryCode(ipAddress));
-            event.setGeoCity(geoIpService.getCity(ipAddress));
+            IPResponse ipResponse = geoIpService.lookup(ipAddress);
+            if (ipResponse != null) {
+                event.setGeoCountry(ipResponse.getCountryCode());
+                event.setGeoCity(ipResponse.getCity());
+            }
         }
         if (userAgent != null && !userAgent.isEmpty()) {
             event.setDeviceType(userAgentParserService.getDeviceType(userAgent));
