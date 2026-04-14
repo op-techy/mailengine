@@ -32,6 +32,7 @@ dependencies {
 
     // ── Email sending via SES SMTP (Ope's) ─
     implementation 'org.springframework.boot:spring-boot-starter-mail'
+    implementation 'com.resend:resend-java:3.1.0'
 
     // ── Database ─────────────────────────────────────────────────────
     runtimeOnly 'org.postgresql:postgresql'
