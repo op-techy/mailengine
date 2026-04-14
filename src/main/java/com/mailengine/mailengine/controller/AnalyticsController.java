@@ -39,7 +39,7 @@ public class AnalyticsController {
      *
      * <p>GET /api/analytics/campaigns/{campaignId}/overview
      *
-     * @param campaignId the campaign to summarise
+     * @param campaignId the campaign to summarize
      * @return a {@link CampaignAnalyticsOverview} DTO
      */
     @GetMapping("/campaigns/{campaignId}/overview")
@@ -65,7 +65,7 @@ public class AnalyticsController {
      *
      * <p>GET /api/analytics/campaigns/{campaignId}/links
      *
-     * @param campaignId the campaign to analyse
+     * @param campaignId the campaign to analyze
      * @return list of {@link LinkPerformance} objects sorted by clicks descending
      */
     @GetMapping("/campaigns/{campaignId}/links")
@@ -78,7 +78,7 @@ public class AnalyticsController {
      *
      * <p>GET /api/analytics/campaigns/{campaignId}/devices
      *
-     * @param campaignId the campaign to analyse
+     * @param campaignId the campaign to analyze
      * @return list of {@link DeviceBreakdown} objects
      */
     @GetMapping("/campaigns/{campaignId}/devices")
@@ -91,7 +91,7 @@ public class AnalyticsController {
      *
      * <p>GET /api/analytics/campaigns/{campaignId}/geography
      *
-     * @param campaignId the campaign to analyse
+     * @param campaignId the campaign to analyze
      * @return list of {@link GeographyDataPoint} objects
      */
     @GetMapping("/campaigns/{campaignId}/geography")

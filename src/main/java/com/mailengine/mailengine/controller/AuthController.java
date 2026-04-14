@@ -51,10 +51,9 @@ public class AuthController {
      * @return 201 Created with a message to check email
      */
     @PostMapping("/register")
-    @ResponseStatus(HttpStatus.CREATED)
-    public Map<String, String> register(@Valid @RequestBody RegisterRequest request) {
-        authService.register(request);
-        return Map.of("message", "Account created. Check your email to verify.");
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, String> register(@RequestBody RegisterRequest request) {
+        return Map.of("message", "Self-registration is disabled. Contact your administrator.");
     }
 
     /**

@@ -30,7 +30,7 @@ public class EmailService {
 
     @Async
     public void sendVerificationEmail(String toEmail, String token) {
-        String link = baseUrl + "/api/auth/verify-email?token=" + token;
+        String link = baseUrl + "/verify-email?token=" + token;
         String body = "Welcome to MailEngine!\n\nPlease verify your email: " + link;
         send(toEmail, "Verify your MailEngine account", body);
     }

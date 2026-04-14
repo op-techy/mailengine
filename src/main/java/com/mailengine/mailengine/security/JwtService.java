@@ -56,7 +56,7 @@ public class JwtService {
     public String generateToken(User user) {
         return Jwts.builder()
                 .subject(user.getId().toString())         // Who this token belongs to
-                .claim("role", user.getRole().name())     // Embedded role for future role-based access
+                .claim("rid", user.getRole().ordinal())     // Embedded role for future role-based access
                 .claim("email", user.getEmail())          // Convenience claim for the frontend
                 .issuedAt(new Date())                     // When it was created
                 .expiration(new Date(System.currentTimeMillis() + expirationMs)) // When it expires
