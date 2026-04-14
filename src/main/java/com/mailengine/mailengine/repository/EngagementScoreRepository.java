@@ -4,25 +4,16 @@ import com.mailengine.mailengine.entity.EngagementScore;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
-
-import java.time.Instant;
-import java.util.List;
 
 @Repository
 public interface EngagementScoreRepository extends JpaRepository<EngagementScore, Long> {
 
-    /**
-     * Updates the raw activity counts for all recipients based on the last 90 days of tracking events.
-     * This is the foundation for the nightly scoring job.
-     */
     @Modifying
     @Query(value = """
-            INSERT INTO engagement_scores (recipient_id, account_id, campaigns_sent, campaigns_opened, campaigns_clicked, last_open_at, last_click_at, updated_at)
+            INSERT INTO engagement_scores (recipient_id, campaigns_sent, campaigns_opened, campaigns_clicked, last_open_at, last_click_at, updated_at)
             SELECT
                 r.id AS recipient_id,
-                r.account_id,
                 COALESCE(sent_counts.sent, 0) AS campaigns_sent,
                 COALESCE(open_counts.opened, 0) AS campaigns_opened,
                 COALESCE(click_counts.clicked, 0) AS campaigns_clicked,
@@ -64,7 +55,6 @@ public interface EngagementScoreRepository extends JpaRepository<EngagementScore
             ) click_events ON click_events.recipient_id = r.id
             WHERE r.status = 'active'
             ON CONFLICT (recipient_id) DO UPDATE SET
-                account_id = EXCLUDED.account_id,
                 campaigns_sent = EXCLUDED.campaigns_sent,
                 campaigns_opened = EXCLUDED.campaigns_opened,
                 campaigns_clicked = EXCLUDED.campaigns_clicked,
@@ -73,9 +63,4 @@ public interface EngagementScoreRepository extends JpaRepository<EngagementScore
                 updated_at = NOW()
             """, nativeQuery = true)
     void refreshEngagementCounts();
-
-    /**
-     * Finds all engagement scores for a given account.
-     */
-    List<EngagementScore> findByAccountId(Long accountId);
 }

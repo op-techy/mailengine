@@ -23,31 +23,19 @@ import java.util.Map;
 public class TemplateService {
 
     private final TemplateRepository templateRepository;
-    private final S3Service s3Service;   // <-- ADDED: Real S3 service
+    private final S3Service s3Service;
 
-    /**
-     * Uploads an image to S3 and returns the public URL.
-     * Used by the Unlayer drag-and-drop editor via UploadController.
-     */
     public String uploadImage(MultipartFile file) {
         log.info("Uploading image to S3: {}", file.getOriginalFilename());
         return s3Service.uploadFile(file, "templates/images");
     }
 
-    private User getCurrentUser() {
-        return (User) SecurityContextHolder.getContext()
-                .getAuthentication().getPrincipal();
-    }
-
     @Transactional(readOnly = true)
     public Page<TemplateResponse> getTemplates(String category, Pageable pageable) {
-        User currentUser = getCurrentUser();
         if (category != null && !category.isBlank()) {
-            return templateRepository.findByAccountIdAndCategory(currentUser.getAccount().getId(), category, pageable)
-                    .map(this::toResponse);
+            return templateRepository.findByCategory(category, pageable).map(this::toResponse);
         }
-        return templateRepository.findByAccountId(currentUser.getAccount().getId(), pageable)
-                .map(this::toResponse);
+        return templateRepository.findAll(pageable).map(this::toResponse);
     }
 
     @Transactional(readOnly = true)
@@ -61,7 +49,6 @@ public class TemplateService {
         template.setName(request.getName());
         template.setCategory(request.getCategory());
         template.setHtmlContent(request.getHtmlContent());
-        template.setAccount(currentUser.getAccount());
         template.setCreatedBy(currentUser);
         return toResponse(templateRepository.save(template));
     }
@@ -80,7 +67,6 @@ public class TemplateService {
         copy.setName(original.getName() + " (Copy)");
         copy.setCategory(original.getCategory());
         copy.setHtmlContent(original.getHtmlContent());
-        copy.setAccount(original.getAccount());
         copy.setCreatedBy(getCurrentUser());
         return toResponse(templateRepository.save(copy));
     }
@@ -102,17 +88,15 @@ public class TemplateService {
                 .orElseThrow(() -> new RuntimeException("Template not found"));
     }
 
+    private User getCurrentUser() {
+        return (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+    }
+
     private TemplateResponse toResponse(Template template) {
         return new TemplateResponse(
-                template.getId(),
-                template.getName(),
-                template.getCategory(),
-                template.getHtmlContent(),
-                Map.of(), // placeholder for variables map
-                template.getThumbnailUrl(),
+                template.getId(), template.getName(), template.getCategory(),
+                template.getHtmlContent(), Map.of(), template.getThumbnailUrl(),
                 template.getCreatedBy() != null ? template.getCreatedBy().getName() : null,
-                template.getCreatedAt(),
-                template.getUpdatedAt()
-        );
+                template.getCreatedAt(), template.getUpdatedAt());
     }
 }

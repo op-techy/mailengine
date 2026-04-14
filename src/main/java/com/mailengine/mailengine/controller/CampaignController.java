@@ -44,7 +44,7 @@ public class CampaignController {
     ) {
         Long accountId = 1L; // TODO: replace with authenticated user's account once auth is wired
         Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
-        return ResponseEntity.ok(campaignService.getCampaigns(accountId, status, pageable));
+        return ResponseEntity.ok(campaignService.getCampaigns(status, pageable));
     }
 
     // Returns the full details of a single campaign including stats

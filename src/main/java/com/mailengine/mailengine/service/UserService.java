@@ -27,25 +27,18 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
 
-    // ── Queries ───────────────────────────────────────────────────────────────
-
     @Transactional(readOnly = true)
     public List<UserResponse> getUsers() {
-        User current = getCurrentUser();
-        return userRepository.findByAccountId(current.getAccount().getId())
-                .stream().map(this::toResponse).toList();
+        return userRepository.findAll().stream().map(this::toResponse).toList();
     }
 
     @Transactional(readOnly = true)
     public UserResponse getUserById(Long id) {
-        return toResponse(findInAccount(id));
+        return toResponse(findOrThrow(id));
     }
-
-    // ── Commands ──────────────────────────────────────────────────────────────
 
     public UserResponse inviteUser(InviteUserRequest request) {
         User current = getCurrentUser();
-
         if (current.getRole() != Role.admin) {
             throw new BadRequestException("Only admins can invite users");
         }
@@ -53,7 +46,6 @@ public class UserService {
             throw new ConflictException("A user with this email already exists");
         }
 
-        // Generate a readable temporary password
         String tempPassword = "Tmp-" + UUID.randomUUID().toString().substring(0, 8);
 
         User invited = new User();
@@ -61,15 +53,12 @@ public class UserService {
         invited.setEmail(request.getEmail());
         invited.setPasswordHash(passwordEncoder.encode(tempPassword));
         invited.setRole(request.getRole());
-        invited.setAccount(current.getAccount());
         invited.setInvitedBy(current);
-        invited.setEmailVerified(true);   // admin has vouched for this address
+        invited.setEmailVerified(true);
         invited.setMustChangePwd(true);
-
         userRepository.save(invited);
 
         emailService.sendInvitationEmail(request.getEmail(), tempPassword, current.getName());
-
         return toResponse(invited);
     }
 
@@ -81,7 +70,7 @@ public class UserService {
         if (current.getId().equals(id)) {
             throw new BadRequestException("You cannot change your own role");
         }
-        User target = findInAccount(id);
+        User target = findOrThrow(id);
         target.setRole(request.getRole());
         return toResponse(userRepository.save(target));
     }
@@ -94,52 +83,35 @@ public class UserService {
         if (current.getId().equals(id)) {
             throw new BadRequestException("You cannot delete your own account");
         }
-        userRepository.delete(findInAccount(id));
+        userRepository.delete(findOrThrow(id));
     }
 
-    /** Admin-initiated password reset: generates a temp password and emails it. */
     public void adminResetPassword(Long id) {
         User current = getCurrentUser();
         if (current.getRole() != Role.admin) {
             throw new BadRequestException("Only admins can reset user passwords");
         }
-        User target = findInAccount(id);
-
+        User target = findOrThrow(id);
         String tempPassword = "Tmp-" + UUID.randomUUID().toString().substring(0, 8);
         target.setPasswordHash(passwordEncoder.encode(tempPassword));
         target.setMustChangePwd(true);
         userRepository.save(target);
-
         emailService.sendAdminPasswordResetEmail(target.getEmail(), tempPassword);
     }
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
 
     private User getCurrentUser() {
         return (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
     }
 
-    /** Loads a user and verifies they belong to the current user's account. */
-    private User findInAccount(Long id) {
-        User current = getCurrentUser();
-        User target = userRepository.findById(id)
+    private User findOrThrow(Long id) {
+        return userRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        if (!target.getAccount().getId().equals(current.getAccount().getId())) {
-            throw new ResourceNotFoundException("User not found");
-        }
-        return target;
     }
 
     private UserResponse toResponse(User user) {
         return new UserResponse(
-                user.getId(),
-                user.getName(),
-                user.getEmail(),
-                user.getRole(),
-                user.getEmailVerified(),
-                user.getMustChangePwd(),
-                user.getLastLogin(),
-                user.getCreatedAt()
-        );
+                user.getId(), user.getName(), user.getEmail(), user.getRole(),
+                user.getEmailVerified(), user.getMustChangePwd(),
+                user.getLastLogin(), user.getCreatedAt());
     }
 }

@@ -1,5 +1,4 @@
 package com.mailengine.mailengine.entity;
-
 import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotNull;
@@ -11,27 +10,21 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
-
 import java.time.Instant;
 import java.util.Map;
 
-@Getter
-@Setter
+@Getter @Setter
 @Entity
 @EntityListeners(AuditingEntityListener.class)
 @Table(name = "recipients")
 public class Recipient {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id", nullable = false)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "account_id")
-    private Account account;
-
-    @Size(max = 255)
-    @NotNull
+    @Size(max = 255) @NotNull
     @Column(name = "email", nullable = false)
     private String email;
 
@@ -59,6 +52,4 @@ public class Recipient {
     @CreatedDate
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;
-
-
 }

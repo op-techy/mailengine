@@ -12,14 +12,10 @@ import java.util.Optional;
 
 @Repository
 public interface RecipientRepository extends JpaRepository<Recipient, Long> {
-    Page<Recipient> findByAccountId(Long accountId, Pageable pageable);
-    Optional<Recipient> findByAccountIdAndEmail(Long accountId, String email);
-    boolean existsByAccountIdAndEmail(Long accountId, String email);
 
-    // Added by Ahmed for SES webhook
     Optional<Recipient> findByEmail(String email);
+    boolean existsByEmail(String email);
 
-    // Added by Ope for recipient list membership
     @Query("SELECT r FROM Recipient r JOIN RecipientListMember rlm ON r.id = rlm.recipient.id WHERE rlm.recipientList.id = :listId")
     Page<Recipient> findByRecipientListId(@Param("listId") Long listId, Pageable pageable);
 

@@ -199,7 +199,6 @@ public class CampaignSendingService {
     // ─────────────────────────────────────────────────────────────────────────────
 
     private List<Recipient> collectEligibleRecipients(Campaign campaign) {
-        Long accountId = campaign.getAccount().getId();
         List<CampaignRecipientList> campaignLists =
                 campaignRecipientListRepository.findByCampaignId(campaign.getId());
 
@@ -217,7 +216,7 @@ public class CampaignSendingService {
 
                 if (seenEmails.contains(email)) continue;
                 if (r.getStatus() != RecipientStatus.active) continue;
-                if (suppressionListRepository.existsByAccountIdAndEmail(accountId, email)) continue;
+                if (suppressionListRepository.existsByEmail(email)) continue;
 
                 seenEmails.add(email);
                 eligible.add(r);

@@ -25,42 +25,25 @@ public class RecipientService {
     private final RecipientListMemberRepository recipientListMemberRepository;
     private final SuppressionListRepository suppressionListRepository;
 
-    // ── Queries ───────────────────────────────────────────────────────────────
-
-    /**
-     * Returns recipients scoped to the given list.
-     * Supports optional free-text search over email, firstName, lastName.
-     */
     @Transactional(readOnly = true)
     public Page<RecipientResponse> getRecipients(Long listId, String search, Pageable pageable) {
-        // Verify the list exists and belongs to the caller's account
-        findListInAccount(listId);
-
+        findOrThrow(listId);
         if (StringUtils.hasText(search)) {
-            return recipientRepository
-                    .searchByRecipientListId(listId, search, pageable)
+            return recipientRepository.searchByRecipientListId(listId, search, pageable)
                     .map(this::toResponse);
         }
         return recipientRepository.findByRecipientListId(listId, pageable).map(this::toResponse);
     }
 
-    // ── Commands ──────────────────────────────────────────────────────────────
-
     public RecipientResponse addRecipient(Long listId, CreateRecipientRequest request) {
-        User current = getCurrentUser();
-        Long accountId = current.getAccount().getId();
-
-        if (suppressionListRepository.existsByAccountIdAndEmail(accountId, request.getEmail())) {
+        if (suppressionListRepository.existsByEmail(request.getEmail())) {
             throw new BadRequestException("This email address is suppressed and cannot be added");
         }
 
-        // Find or create the recipient record
-        Recipient recipient = recipientRepository
-                .findByAccountIdAndEmail(accountId, request.getEmail())
+        Recipient recipient = recipientRepository.findByEmail(request.getEmail())
                 .orElseGet(() -> {
                     Recipient r = new Recipient();
                     r.setEmail(request.getEmail());
-                    r.setAccount(current.getAccount());
                     r.setStatus(RecipientStatus.active);
                     return r;
                 });
@@ -75,61 +58,44 @@ public class RecipientService {
         recipient.setCompany(request.getCompany());
         recipientRepository.save(recipient);
 
-        RecipientList list = findListInAccount(listId);
-
+        RecipientList list = findOrThrow(listId);
         if (!recipientListMemberRepository.existsByRecipientListIdAndRecipientId(
                 listId, recipient.getId())) {
             RecipientListMemberId memberId = new RecipientListMemberId();
             memberId.setRecipientListId(listId);
             memberId.setRecipientId(recipient.getId());
-
             RecipientListMember member = new RecipientListMember();
             member.setId(memberId);
             member.setRecipientList(list);
             member.setRecipient(recipient);
             recipientListMemberRepository.save(member);
-
             list.setRecipientCount(list.getRecipientCount() + 1);
             recipientListRepository.save(list);
         }
-
         return toResponse(recipient);
     }
 
-    /**
-     * Marks a recipient as unsubscribed and adds them to the suppression list
-     * so they can never be re-imported. PRD "CRITICAL RULES".
-     */
     public void unsubscribe(String email) {
-        User current = getCurrentUser();
-        Long accountId = current.getAccount().getId();
-
-        recipientRepository.findByAccountIdAndEmail(accountId, email).ifPresent(r -> {
+        recipientRepository.findByEmail(email).ifPresent(r -> {
             r.setStatus(RecipientStatus.unsubscribed);
             recipientRepository.save(r);
         });
 
-        // Add to suppression list if not already there
-        if (!suppressionListRepository.existsByAccountIdAndEmail(accountId, email)) {
+        if (!suppressionListRepository.existsByEmail(email)) {
             SuppressionList entry = new SuppressionList();
-            entry.setAccount(current.getAccount());
             entry.setEmail(email.toLowerCase());
             entry.setReason("unsubscribed");
             suppressionListRepository.save(entry);
         }
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
+    private RecipientList findOrThrow(Long listId) {
+        return recipientListRepository.findById(listId)
+                .orElseThrow(() -> new ResourceNotFoundException("Recipient list not found"));
+    }
 
     private User getCurrentUser() {
         return (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-    }
-
-    private RecipientList findListInAccount(Long listId) {
-        User current = getCurrentUser();
-        return recipientListRepository
-                .findByIdAndAccountId(listId, current.getAccount().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Recipient list not found"));
     }
 
     private RecipientResponse toResponse(Recipient r) {

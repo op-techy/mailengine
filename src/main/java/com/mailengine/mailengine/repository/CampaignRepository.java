@@ -14,17 +14,8 @@ import java.util.Optional;
 @Repository
 public interface CampaignRepository extends JpaRepository<Campaign, Long> {
 
-    // Fetch all campaigns for an account (used on the campaigns list page)
-    Page<Campaign> findByAccountId(Long accountId, Pageable pageable);
+    Page<Campaign> findByStatus(CampaignStatus status, Pageable pageable);
 
-    // Fetch campaigns filtered by status (e.g. ?status=sent)
-    Page<Campaign> findByAccountIdAndStatus(Long accountId, CampaignStatus status, Pageable pageable);
-
-    /**
-     * Finds the most recent campaign that was sent to a given recipient.
-     * This is used by the SES webhook when a bounce/complaint/delivery occurs
-     * and we only know the recipient email, not the exact campaign.
-     */
     @Query("""
            SELECT c
            FROM Campaign c

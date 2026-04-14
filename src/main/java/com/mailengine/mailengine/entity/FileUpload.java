@@ -1,5 +1,4 @@
 package com.mailengine.mailengine.entity;
-
 import com.mailengine.mailengine.entity.enums.UploadStatus;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Size;
@@ -9,24 +8,19 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
-
 import java.time.Instant;
 import java.util.Map;
 
-@Getter
-@Setter
+@Getter @Setter
 @Entity
 @EntityListeners(AuditingEntityListener.class)
 @Table(name = "file_uploads")
 public class FileUpload {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id", nullable = false)
     private Long id;
-
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "account_id")
-    private Account account;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "recipient_list_id")
@@ -40,17 +34,10 @@ public class FileUpload {
     @Column(name = "status", length = 20)
     private UploadStatus status = UploadStatus.processing;
 
-    @Column(name = "total_rows")
-    private Integer totalRows;
-
-    @Column(name = "imported_rows")
-    private Integer importedRows;
-
-    @Column(name = "skipped_rows")
-    private Integer skippedRows;
-
-    @Column(name = "duplicate_rows")
-    private Integer duplicateRows;
+    @Column(name = "total_rows") private Integer totalRows;
+    @Column(name = "imported_rows") private Integer importedRows;
+    @Column(name = "skipped_rows") private Integer skippedRows;
+    @Column(name = "duplicate_rows") private Integer duplicateRows;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "column_preview")
@@ -63,6 +50,4 @@ public class FileUpload {
     @CreatedDate
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;
-
-
 }

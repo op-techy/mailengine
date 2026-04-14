@@ -1,5 +1,4 @@
 package com.mailengine.mailengine.entity;
-
 import com.mailengine.mailengine.entity.enums.Role;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotNull;
@@ -12,38 +11,30 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
-
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 
-@Getter
-@Setter
+@Getter @Setter
 @Entity
 @EntityListeners(AuditingEntityListener.class)
 @Table(name = "users")
 public class User implements UserDetails {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id", nullable = false)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "account_id")
-    private Account account;
-
-    @Size(max = 255)
-    @NotNull
+    @Size(max = 255) @NotNull
     @Column(name = "name", nullable = false)
     private String name;
 
-    @Size(max = 255)
-    @NotNull
+    @Size(max = 255) @NotNull
     @Column(name = "email", nullable = false, unique = true)
     private String email;
 
-    @Size(max = 255)
-    @NotNull
+    @Size(max = 255) @NotNull
     @Column(name = "password_hash", nullable = false)
     private String passwordHash;
 
@@ -78,21 +69,12 @@ public class User implements UserDetails {
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;
 
-
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return List.of(new SimpleGrantedAuthority("ROLE_"+ role.name()));
+        return List.of(new SimpleGrantedAuthority("ROLE_" + role.name()));
     }
-
-    @Override
-    public String getPassword() {
-        return passwordHash;
-    }
-
-    @Override
-    public String getUsername() {
-        return email;
-    }
+    @Override public String getPassword() { return passwordHash; }
+    @Override public String getUsername() { return email; }
 
     public boolean isLocked() {
         return lockedUntil != null && Instant.now().isBefore(lockedUntil);

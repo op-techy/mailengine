@@ -224,11 +224,8 @@ public class TrackingService {
         event.setEventType("unsubscribe");
         trackingEventRepository.save(event);
 
-        // Return the company name for the confirmation page
-        if (queued.getCampaign() != null && queued.getCampaign().getAccount() != null) {
-            return queued.getCampaign().getAccount().getCompanyName();
-        }
-        return null;
+        // Return a generic message since Account is removed
+        return "MailEngine";
     }
 
     // ————————————————————————————————————————————————————————————————————————
