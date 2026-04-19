@@ -22,6 +22,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.Map;
 
 @RestController
@@ -45,7 +46,7 @@ public class RecipientController {
     @PostMapping("/{listId}/upload")
     public ResponseEntity<Map<String, Object>> uploadFile(
             @PathVariable Long listId,
-            @RequestParam("file") MultipartFile file) {
+            @RequestParam("file") MultipartFile file) throws IOException {
 
         if (file.isEmpty()) throw new BadRequestException("File must not be empty");
         if (file.getSize() > 10 * 1024 * 1024) {
@@ -61,7 +62,8 @@ public class RecipientController {
         upload.setRecipientList(list);
         fileUploadRepository.save(upload);
 
-        fileUploadService.processImport(upload.getId(), file, listId);
+        byte[] fileContent = file.getBytes();
+        fileUploadService.processImport(upload.getId(), fileContent, file.getOriginalFilename(), listId);
 
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of(
                 "uploadId", upload.getId(),
@@ -69,30 +71,27 @@ public class RecipientController {
     }
 
     /**
-     * Downloads a template file (CSV or Excel) for recipient uploads.
-     *
-     * @param format "csv" (default) or "xlsx"
-     * @return the template file as a downloadable resource
+     * Downloads the CSV template for recipient uploads.
      */
-    @GetMapping("/template")
-    public ResponseEntity<Resource> downloadTemplate(@RequestParam(defaultValue = "csv") String format) {
-        String filename;
-        MediaType mediaType;
+    @GetMapping("/template/csv")
+    public ResponseEntity<Resource> downloadCsvTemplate() {
+        return serveTemplate("recipients-template.csv", MediaType.parseMediaType("text/csv"));
+    }
 
-        if ("xlsx".equalsIgnoreCase(format)) {
-            filename = "recipients-template.xlsx";
-            mediaType = MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-        } else {
-            filename = "recipients-template.csv";
-            mediaType = MediaType.parseMediaType("text/csv");
-        }
+    /**
+     * Downloads the Excel (XLSX) template for recipient uploads.
+     */
+    @GetMapping("/template/xlsx")
+    public ResponseEntity<Resource> downloadXlsxTemplate() {
+        return serveTemplate("recipients-template.xlsx",
+                MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+    }
 
+    private ResponseEntity<Resource> serveTemplate(String filename, MediaType mediaType) {
         Resource resource = new ClassPathResource("templates/" + filename);
-
         if (!resource.exists()) {
             throw new ResourceNotFoundException("Template file not found: " + filename);
         }
-
         return ResponseEntity.ok()
                 .contentType(mediaType)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")

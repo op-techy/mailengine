@@ -59,7 +59,8 @@ public class SecurityConfig {
                                 "/swagger-ui.html",
                                 "/error",
                                 "/actuator/health",
-                                "/ready"
+                                "/ready",
+                                "/api/recipient-lists/template/**"   // <-- ADDED
                         ).permitAll()
                         .anyRequest().authenticated()
                 )

@@ -13,8 +13,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.*;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStreamReader;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -33,14 +33,13 @@ public class FileUploadService {
     private final DataFormatter dataFormatter = new DataFormatter();
 
     @Async
-    public void processImport(Long fileUploadId, MultipartFile file, Long listId) {
-        String filename = file.getOriginalFilename();
-        boolean isExcel = filename != null &&
-                (filename.toLowerCase().endsWith(".xlsx") || filename.toLowerCase().endsWith(".xls"));
+    public void processImport(Long fileUploadId, byte[] fileContent, String originalFilename, Long listId) {
+        boolean isExcel = originalFilename != null &&
+                (originalFilename.toLowerCase().endsWith(".xlsx") || originalFilename.toLowerCase().endsWith(".xls"));
         if (isExcel) {
-            doProcessExcel(fileUploadId, file, listId);
+            doProcessExcel(fileUploadId, fileContent, listId);
         } else {
-            doProcessCsv(fileUploadId, file, listId);
+            doProcessCsv(fileUploadId, fileContent, listId);
         }
     }
 
@@ -55,18 +54,20 @@ public class FileUploadService {
                 upload.getSkippedRows(), upload.getDuplicateRows());
     }
 
-    private void doProcessCsv(Long fileUploadId, MultipartFile file, Long listId) {
+    private void doProcessCsv(Long fileUploadId, byte[] fileContent, Long listId) {
         FileUpload upload = fileUploadRepository.findById(fileUploadId).orElseThrow();
         RecipientList list = recipientListRepository.findById(listId).orElseThrow();
         ImportStats stats = new ImportStats();
 
         try (CSVReader reader = new CSVReaderBuilder(
-                new InputStreamReader(file.getInputStream())).build()) {
+                new InputStreamReader(new ByteArrayInputStream(fileContent))).build()) {
 
             String[] headers = reader.readNext();
             if (headers == null) { fail(upload, stats); return; }
 
             Map<String, Integer> colIndex = buildColumnIndex(headers);
+            validateRequiredColumns(colIndex, "CSV");
+
             Map<String, Object> preview = new LinkedHashMap<>();
             for (String h : headers) preview.put(h, "");
             upload.setColumnPreview(preview);
@@ -87,16 +88,20 @@ public class FileUploadService {
     }
 
     @Transactional
-    public void doProcessExcel(Long fileUploadId, MultipartFile file, Long listId) {
+    public void doProcessExcel(Long fileUploadId, byte[] fileContent, Long listId) {
         FileUpload upload = fileUploadRepository.findById(fileUploadId).orElseThrow();
         RecipientList list = recipientListRepository.findById(listId).orElseThrow();
         ImportStats stats = new ImportStats();
 
-        try (Workbook wb = WorkbookFactory.create(file.getInputStream())) {
-            if (wb.getNumberOfSheets() == 0) throw new IllegalArgumentException("No sheets found");
+        try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(fileContent))) {
+            if (wb.getNumberOfSheets() == 0) {
+                throw new IllegalArgumentException("No sheets found in Excel file");
+            }
             Sheet sheet = wb.getSheetAt(0);
             Row headerRow = sheet.getRow(0);
-            if (headerRow == null) { fail(upload, stats); return; }
+            if (headerRow == null) {
+                throw new IllegalArgumentException("Excel file has no header row");
+            }
 
             Map<String, Integer> colIndex = new LinkedHashMap<>();
             Map<String, Object> preview = new LinkedHashMap<>();
@@ -106,6 +111,8 @@ public class FileUploadService {
                 preview.put(h, "");
             }
             upload.setColumnPreview(preview);
+
+            validateRequiredColumns(colIndex, "Excel");
 
             for (int i = 1; i <= sheet.getLastRowNum(); i++) {
                 Row row = sheet.getRow(i);
@@ -123,13 +130,29 @@ public class FileUploadService {
         }
     }
 
+    private void validateRequiredColumns(Map<String, Integer> colIndex, String fileType) {
+        String[] required = {"email", "first_name", "last_name"};
+        for (String col : required) {
+            if (!colIndex.containsKey(col)) {
+                throw new BadRequestException(
+                        String.format("%s file is missing required column: '%s'. Expected columns: email, first_name, last_name",
+                                fileType, col));
+            }
+        }
+    }
+
     private void processRow(String email, String firstName, String lastName,
                             Long listId, RecipientList list, ImportStats stats) {
-        if (email == null || email.isBlank()) { stats.skipped++; return; }
+        if (email == null || email.isBlank()) {
+            log.debug("Skipping row: email is blank");
+            stats.skipped++;
+            return;
+        }
 
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
 
         if (suppressionListRepository.existsByEmail(normalizedEmail)) {
+            log.debug("Skipping {}: on suppression list", normalizedEmail);
             stats.skipped++;
             return;
         }
@@ -138,18 +161,22 @@ public class FileUploadService {
             recipientRepository.findByEmail(normalizedEmail).ifPresent(existing -> {
                 if (existing.getStatus() == RecipientStatus.unsubscribed ||
                         existing.getStatus() == RecipientStatus.bounced) {
+                    log.debug("Skipping {}: status is {}", normalizedEmail, existing.getStatus());
                     stats.skipped++;
                 } else if (!recipientListMemberRepository
                         .existsByRecipientListIdAndRecipientId(listId, existing.getId())) {
                     addMembership(existing, listId, list);
                     stats.imported++;
+                    log.debug("Added existing recipient {} to list {}", normalizedEmail, listId);
                 } else {
+                    log.debug("Skipping {}: already in list {}", normalizedEmail, listId);
                     stats.duplicates++;
                 }
             });
             return;
         }
 
+        // New recipient
         Recipient recipient = new Recipient();
         recipient.setEmail(normalizedEmail);
         recipient.setFirstName(firstName);
@@ -158,6 +185,7 @@ public class FileUploadService {
         recipientRepository.save(recipient);
         addMembership(recipient, listId, list);
         stats.imported++;
+        log.debug("Created new recipient {}", normalizedEmail);
     }
 
     private void addMembership(Recipient recipient, Long listId, RecipientList list) {
@@ -176,6 +204,8 @@ public class FileUploadService {
         recipientListRepository.save(list);
         upload.setStatus(UploadStatus.completed);
         saveStats(upload, stats);
+        log.info("Upload {} completed: total={}, imported={}, skipped={}, duplicates={}",
+                upload.getId(), stats.totalRows, stats.imported, stats.skipped, stats.duplicates);
     }
 
     private void fail(FileUpload upload, ImportStats stats) {
