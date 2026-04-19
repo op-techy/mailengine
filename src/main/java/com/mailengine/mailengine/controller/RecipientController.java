@@ -11,9 +11,13 @@ import com.mailengine.mailengine.repository.RecipientListRepository;
 import com.mailengine.mailengine.service.FileUploadService;
 import com.mailengine.mailengine.service.RecipientService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -62,5 +66,36 @@ public class RecipientController {
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of(
                 "uploadId", upload.getId(),
                 "message", "Processing..."));
+    }
+
+    /**
+     * Downloads a template file (CSV or Excel) for recipient uploads.
+     *
+     * @param format "csv" (default) or "xlsx"
+     * @return the template file as a downloadable resource
+     */
+    @GetMapping("/template")
+    public ResponseEntity<Resource> downloadTemplate(@RequestParam(defaultValue = "csv") String format) {
+        String filename;
+        MediaType mediaType;
+
+        if ("xlsx".equalsIgnoreCase(format)) {
+            filename = "recipients-template.xlsx";
+            mediaType = MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        } else {
+            filename = "recipients-template.csv";
+            mediaType = MediaType.parseMediaType("text/csv");
+        }
+
+        Resource resource = new ClassPathResource("templates/" + filename);
+
+        if (!resource.exists()) {
+            throw new ResourceNotFoundException("Template file not found: " + filename);
+        }
+
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .body(resource);
     }
 }

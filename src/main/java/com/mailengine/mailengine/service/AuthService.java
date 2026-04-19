@@ -89,10 +89,13 @@ public class AuthService {
         userRepository.save(user);
 
         String token = jwtService.generateToken(user);
+        boolean mustChange = Boolean.TRUE.equals(user.getMustChangePwd());   // <-- ADDED
+
         return new AuthResponse(
                 token,
                 new AuthResponse.UserDto(user.getId(), user.getName(), user.getEmail(), user.getRole()),
-                jwtService.getExpirationTime()
+                jwtService.getExpirationTime(),
+                mustChange   // <-- ADDED
         );
     }
 
@@ -102,7 +105,7 @@ public class AuthService {
             throw new BadRequestException("Current password is incorrect");
         }
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
-        user.setMustChangePwd(false);
+        user.setMustChangePwd(false);   // <-- ALREADY CORRECT
         userRepository.save(user);
     }
 

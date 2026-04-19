@@ -80,8 +80,8 @@ logging:
     org.springframework.web: DEBUG                # <-- ADD
     org.springframework.web.servlet: DEBUG        # <-- ADD
     org.springframework.data: DEBUG               # <-- ADD
-    org.hibernate.SQL: DEBUG                      # <-- ADD
-    org.hibernate.type.descriptor.sql: TRACE      # <-- ADD
+    org.hibernate.SQL: WARN                      # <-- ADD
+    org.hibernate.type.descriptor.sql: WARN      # <-- ADD
 
 springdoc:
   api-docs:

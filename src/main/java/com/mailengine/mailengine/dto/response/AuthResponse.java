@@ -5,7 +5,8 @@ import com.mailengine.mailengine.entity.enums.Role;
 public record AuthResponse(
         String token,
         UserDto user,
-        long expiresIn // Pass the token expiration (e.g., in seconds or millis)
+        long expiresIn,
+        boolean mustChangePassword   // <-- ADDED
 ) {
     public record UserDto(
             Long id,
