@@ -62,4 +62,11 @@ public class RecipientListController {
                 .contentType(MediaType.parseMediaType("text/csv"))
                 .body(csv);
     }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<RecipientListResponse> updateList(
+            @PathVariable Long id,
+            @Valid @RequestBody CreateRecipientListRequest request) {
+        return ResponseEntity.ok(recipientListService.updateList(id, request));
+    }
 }

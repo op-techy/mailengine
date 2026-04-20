@@ -2,7 +2,7 @@ package com.mailengine.mailengine.controller;
 
 import com.mailengine.mailengine.dto.request.CampaignRequest;
 import com.mailengine.mailengine.dto.request.CampaignScheduleRequest;
-import com.mailengine.mailengine.dto.request.JobStatusResponse;
+import com.mailengine.mailengine.dto.response.JobStatusResponse;
 import com.mailengine.mailengine.dto.response.CampaignResponse;
 import com.mailengine.mailengine.entity.enums.CampaignStatus;
 import com.mailengine.mailengine.service.CampaignSendingService;

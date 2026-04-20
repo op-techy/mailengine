@@ -1,5 +1,25 @@
 package com.mailengine.mailengine.dto.response;
 
-// NOTE: The canonical JobStatusResponse lives in dto/request/JobStatusResponse.java
-// This file exists only for backward-compatibility. Use the dto/request version.
-// It is intentionally left as a pointer — do not add logic here.
+import com.mailengine.mailengine.entity.enums.JobStatus;
+import lombok.Builder;
+import lombok.Data;
+
+import java.time.Instant;
+
+/**
+ * Response DTO for campaign sending progress.
+ * Returned by GET /api/campaigns/{id}/job-status.
+ */
+@Data
+@Builder
+public class JobStatusResponse {
+
+    private JobStatus status;
+    private Integer totalEmails;
+    private Integer sentCount;
+    private Integer failedCount;
+    private Integer progress;
+    private Instant startedAt;
+    private Instant completedAt;
+    private Long estimatedSecondsRemaining;
+}

@@ -10,7 +10,6 @@ import com.mailengine.mailengine.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -59,16 +58,8 @@ public class RecipientService {
         recipientRepository.save(recipient);
 
         RecipientList list = findOrThrow(listId);
-        if (!recipientListMemberRepository.existsByRecipientListIdAndRecipientId(
-                listId, recipient.getId())) {
-            RecipientListMemberId memberId = new RecipientListMemberId();
-            memberId.setRecipientListId(listId);
-            memberId.setRecipientId(recipient.getId());
-            RecipientListMember member = new RecipientListMember();
-            member.setId(memberId);
-            member.setRecipientList(list);
-            member.setRecipient(recipient);
-            recipientListMemberRepository.save(member);
+        if (!recipientListMemberRepository.existsByRecipientListIdAndRecipientId(listId, recipient.getId())) {
+            addMemberToList(list, recipient);
             list.setRecipientCount(list.getRecipientCount() + 1);
             recipientListRepository.save(list);
         }
@@ -94,8 +85,17 @@ public class RecipientService {
                 .orElseThrow(() -> new ResourceNotFoundException("Recipient list not found"));
     }
 
-    private User getCurrentUser() {
-        return (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+    private void addMemberToList(RecipientList list, Recipient recipient) {
+        RecipientListMemberId memberId = new RecipientListMemberId();
+        memberId.setRecipientListId(list.getId());
+        memberId.setRecipientId(recipient.getId());
+
+        RecipientListMember member = new RecipientListMember();
+        member.setId(memberId);
+        member.setRecipientList(list);
+        member.setRecipient(recipient);
+
+        recipientListMemberRepository.save(member);
     }
 
     private RecipientResponse toResponse(Recipient r) {
