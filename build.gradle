@@ -98,11 +98,38 @@ dependencies {
     // ── Test ──────────────────────────────────────────────────────────
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.security:spring-security-test'
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:postgresql'
     testCompileOnly 'org.projectlombok:lombok'
     testAnnotationProcessor 'org.projectlombok:lombok'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.named('test') {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags 'scale'   // slow, needs Docker: run with ./gradlew scaleTest
+    }
+}
+
+// Import scale/limit tests against a real Postgres (Testcontainers). Needs Docker.
+// Options: -PimportRows=1000,10000  -PscaleHeap=512m
+tasks.register('scaleTest', Test) {
+    description = 'Runs the import scale tests (tag "scale") against Postgres in Docker.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'scale'
+    }
+    maxHeapSize = project.findProperty('scaleHeap') ?: '512m'
+    systemProperty 'import.rows', project.findProperty('importRows') ?: '1000,10000'
+    outputs.upToDateWhen { false }
+    // Ryuk (Testcontainers' cleanup container) is skipped because Docker Desktop here can't pull it;
+    // the tests stop their Postgres container themselves on JVM exit.
+    environment 'TESTCONTAINERS_RYUK_DISABLED', 'true'
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        showStandardStreams = true
+        exceptionFormat = 'full'
+    }
 }
