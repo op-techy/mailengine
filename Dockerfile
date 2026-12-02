@@ -1,5 +1,8 @@
+# syntax=docker/dockerfile:1
+
 # Stage 1: Build with Java 21
-FROM gradle:8.5-jdk21-alpine AS build
+# JDK image is multi-arch (amd64 + arm64); the Gradle wrapper below downloads the build's own Gradle version
+FROM eclipse-temurin:21-jdk-alpine AS build
 WORKDIR /app
 
 COPY gradlew .
@@ -8,7 +11,10 @@ COPY build.gradle .
 COPY settings.gradle .
 COPY src src
 
-RUN ./gradlew clean build -x test
+# The Gradle home (wrapper distribution + downloaded dependencies) is kept in a BuildKit cache that survives
+# between builds, so only the first build downloads everything. It is not part of the image.
+RUN --mount=type=cache,target=/root/.gradle \
+    ./gradlew --no-daemon clean build -x test
 
 # Stage 2: Runtime with Java 21 JRE
 FROM eclipse-temurin:21-jre-alpine

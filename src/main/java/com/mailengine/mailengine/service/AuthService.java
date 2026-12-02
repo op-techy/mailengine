@@ -62,6 +62,9 @@ public class AuthService {
         verificationTokenRepository.save(evt);
     }
 
+    // A wrong password records the failed attempt and then throws: that save must commit,
+    // or the lockout below never triggers.
+    @Transactional(noRollbackFor = UnauthorizedException.class)
     public AuthResponse login(LoginRequest request) {
         User user = userRepository.findByEmailIgnoreCase(normalizeEmail(request.getEmail()))
                 .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
