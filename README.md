@@ -15,17 +15,19 @@ A self-hosted email marketing platform for sending bulk campaigns, tracking enga
 7. [Environment Variables](#environment-variables)
 8. [Database](#database)
 9. [Running the App](#running-the-app)
-10. [Mock Email Mode](#mock-email-mode)
-11. [API Reference](#api-reference)
-12. [Core Concepts](#core-concepts)
+10. [Testing](#testing)
+11. [Mock Email Mode](#mock-email-mode)
+12. [Roles & Permissions](#roles--permissions)
+13. [API Reference](#api-reference)
+14. [Core Concepts](#core-concepts)
     - [Campaign Send Pipeline](#campaign-send-pipeline)
     - [Email Tracking](#email-tracking)
     - [Webhook Events (AWS SNS)](#webhook-events-aws-sns)
     - [Analytics](#analytics)
     - [File Import](#file-import)
     - [Engagement Scoring](#engagement-scoring)
-13. [Adding a New Feature](#adding-a-new-feature)
-14. [Deployment](#deployment)
+15. [Adding a New Feature](#adding-a-new-feature)
+16. [Deployment](#deployment)
 
 ---
 
@@ -65,6 +67,7 @@ MailEngine lets you:
 | Rate limiting | Bucket4j 8.10 |
 | Caching | Caffeine (Spring Cache) |
 | API docs | SpringDoc / Swagger UI |
+| Testing | JUnit 6, Mockito, AssertJ, Spring Security Test, Testcontainers (PostgreSQL) |
 
 ---
 
@@ -334,7 +337,7 @@ Flyway applies it automatically on the next startup. **Never modify an already-a
 
 | Table | Purpose |
 |---|---|
-| `users` | Accounts with roles (admin / user), lockout state, mustChangePwd |
+| `users` | Accounts with roles (admin / editor / viewer), lockout state, mustChangePwd |
 | `campaigns` | Campaign metadata + aggregate stat counters |
 | `email_queue` | One row per recipient per campaign; drives the send worker |
 | `tracking_events` | Every open / click / unsubscribe / bounce / complaint event |
@@ -365,11 +368,41 @@ Spring DevTools is on the classpath — the app will restart automatically when 
 java -jar build/libs/mailengine-0.0.1-SNAPSHOT.jar
 ```
 
-### Run tests
+See [Testing](#testing).
+
+---
+
+## Testing
+
+Tests use **JUnit 6, Mockito and AssertJ**. There are two suites:
+
+| Command | What runs | Needs |
+|---|---|---|
+| `./gradlew test` | Unit and web-layer tests: auth, JWT, the full role × route permission matrix, user management, and import edge cases | Nothing |
+| `./gradlew scaleTest` | Import scale, concurrency, shutdown and recovery tests against a real PostgreSQL | Docker |
 
 ```bash
 ./gradlew test
+
+# Scale tests: choose row counts and heap size
+./gradlew scaleTest -PimportRows=1000,50000 -PscaleHeap=512m
 ```
+
+Scale tests are tagged `scale` and are excluded from `./gradlew test`. They start `postgres:16-alpine` with Testcontainers, upload generated CSV/XLSX files through the real endpoint, and print each measurement as a `SCALE |` line. The same lines are appended to `build/scale-results.txt`.
+
+Notes:
+- `MailengineApplicationTests.contextLoads` needs a full `.env` (database, mail, AWS) and fails without one.
+- `scaleTest` turns off Testcontainers' Ryuk cleanup container, because some Docker Desktop setups can't pull it. The tests stop their own container when the JVM exits.
+
+Where things live:
+
+| Path | Covers |
+|---|---|
+| `security/SecurityWebTest` | Every role against every API route, token edge cases, forced password change, malformed input |
+| `security/JwtServiceTest`, `security/JwtAuthFilterTest` | Token validation and the authentication filter |
+| `service/AuthServiceTest`, `service/UserServiceTest` | Login and lockout, password flows, admin-only user management |
+| `service/FileUploadServiceTest` | Import edge cases: headers and BOM, invalid rows, duplicates, Excel, failure paths |
+| `importscale/*` | Throughput, memory, bounded import pool, email isolation, restart recovery |
 
 ---
 
@@ -387,6 +420,31 @@ All other functionality (queueing, tracking, analytics) works identically in thi
 
 ---
 
+## Roles & Permissions
+
+Every user has one role. Spring Security enforces these rules in `SecurityConfig`:
+
+| Route | viewer | editor | admin |
+|---|---|---|---|
+| `GET /api/**` (read anything) | ✅ | ✅ | ✅ |
+| `POST/PUT/PATCH/DELETE /api/**` (create, edit, send, delete) | ❌ 403 | ✅ | ✅ |
+| `/api/users/**` (user management) | ❌ 403 | ❌ 403 | ✅ |
+
+- **No token, or an invalid or expired one:** `401`.
+- **Public, no token needed:** `/api/auth/**` (except `change-password`), `/track/**`, `/webhooks/**`, Swagger, `/ready`, and `GET /api/recipient-lists/template/**`.
+- **Forced password change:** a user with `mustChangePwd` (newly invited, or reset by an admin) can only call `POST /api/auth/change-password`. Everything else returns `403` until they change it.
+- **Role changes take effect on the next request**, because the user and their role are loaded from the database for every request, not taken from the token.
+- **Admins can't change their own role or delete themselves**, so at least one admin always remains.
+- `UserService` repeats the admin check as a second line of defence.
+
+Account protections:
+- Emails are matched without regard to case (`Admin@x.com` is the same account as `admin@x.com`).
+- After 5 wrong passwords the account is locked for 15 minutes. Once the lock expires, the user gets a fresh 5 attempts.
+- "Please verify your email" is only shown after a correct password, so it can't be used to discover which addresses have accounts.
+- Passwords must be 8–72 characters. BCrypt ignores anything after 72 bytes, so longer passwords are rejected rather than silently cut short.
+
+---
+
 ## API Reference
 
 Full interactive docs are available at `http://localhost:8080/swagger-ui.html` once the app is running. All endpoints (except those listed as public) require:
@@ -400,12 +458,12 @@ Authorization: Bearer <jwt-token>
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | POST | `/login` | — | Returns JWT token + `mustChangePassword` flag |
-| POST | `/change-password` | JWT | Changes password; clears `mustChangePassword` |
+| POST | `/change-password` | JWT (any role) | Changes password (new one must differ from the current one); clears `mustChangePassword` |
 | POST | `/forgot-password` | — | Sends password reset email (always 200 — no user enumeration) |
 | POST | `/reset-password` | — | Consumes single-use token, sets new password |
 | GET/POST | `/verify-email` | — | Verifies email address via one-time token |
 
-### Users — `/api/users` (admin only for mutations)
+### Users — `/api/users` (admin only — every endpoint)
 
 | Method | Path | Description |
 |---|---|---|
@@ -441,7 +499,7 @@ Authorization: Bearer <jwt-token>
 | DELETE | `/{id}` | Delete a list |
 | GET | `/{id}/export` | Download all recipients as CSV |
 | GET | `/{listId}/recipients` | Paginated recipients with optional `?search=` |
-| POST | `/{listId}/upload` | Upload CSV or XLSX file (202, async — returns uploadId) |
+| POST | `/{listId}/upload` | Upload a CSV, XLSX or XLS file (202, async — returns uploadId; 503 if the import queue is full) |
 | GET | `/template/csv` | Download the CSV import template |
 | GET | `/template/xlsx` | Download the XLSX import template |
 
@@ -623,22 +681,53 @@ Once an email is in the suppression list it can never be imported or sent to aga
 
 ### File Import
 
-`POST /api/recipient-lists/{listId}/upload` accepts a CSV or XLSX file (max 10 MB). The response is immediate (HTTP 202) — processing happens asynchronously via `@Async`.
+`POST /api/recipient-lists/{listId}/upload` accepts a CSV, XLSX or XLS file (max 10 MB). It answers immediately with **202** and an `uploadId`, and the import runs in the background. Poll `GET /api/uploads/{uploadId}/status` until the status is `completed` or `failed`, then read the counts (total, imported, skipped, duplicates).
 
-Poll `GET /api/uploads/{uploadId}/status` for progress.
+**Formats**
+- **CSV:** read as UTF-8. The byte-order mark Excel writes in "CSV UTF-8" files is ignored.
+- **XLSX:** read row by row (POI SAX streaming), so memory stays flat however many rows there are. Formula cells use their saved result.
+- **XLS:** legacy format, at most 65,536 rows. Formulas are evaluated.
+- **Columns:** `email`, `first_name` and `last_name` are required. Case and order don't matter, and extra columns are ignored.
 
-Per-row import logic:
+**Per row**, each row is handled on its own, so one bad row never fails the file:
 
 ```
-1. Skip if email is blank                → stats.skipped++
-2. Normalise email to lowercase
-3. Skip if email is in suppression_list  → stats.skipped++
-4. If recipient already exists:
-   a. If status is UNSUBSCRIBED or BOUNCED → skip
-   b. If not already in this list → add membership  → stats.imported++
-   c. If already in this list → stats.duplicates++
-5. If new email → create Recipient + add to list    → stats.imported++
+1. Skip if the email is blank, isn't a valid address, or any value is over 255 chars → skipped++
+2. Normalise the email (trim + lowercase)
+3. Skip if the email is in suppression_list                                          → skipped++
+4. If the recipient already exists:
+   a. status UNSUBSCRIBED or BOUNCED → skipped++
+   b. not yet in this list           → add membership → imported++
+   c. already in this list           → duplicates++
+5. Otherwise create the recipient and add it to the list                             → imported++
+   (if a parallel import created the same address a moment earlier, reuse that one)
+6. Any unexpected error on this row                                                  → skipped++, carry on
 ```
+
+After every import, finished or failed, `recipient_lists.recipient_count` is recomputed from the actual memberships.
+
+**Background processing**
+
+Imports run on a dedicated thread pool, separate from the one that sends transactional emails, so large imports never delay password-reset or invitation emails.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `app.import.threads` | `4` | Imports processed at the same time |
+| `app.import.queue-capacity` | `10` | Uploads that may wait. When full, new uploads get **503** and are marked `failed` |
+
+Each waiting upload holds its file (up to 10 MB) in memory, so `queue-capacity` also limits memory use.
+
+**Restarts:** on shutdown, Spring waits up to 30 s (`spring.lifecycle.timeout-per-shutdown-phase`) for running imports. Anything still unfinished can't record its result, so on the next startup `ImportRecovery` marks every upload left in `processing` as `failed`. Users can then simply upload again. *This assumes a single app instance.*
+
+**Measured limits** (Docker PostgreSQL, 512 MB heap; reproduce with `./gradlew scaleTest`):
+
+| File | Rows | Time | Peak heap |
+|---|---|---|---|
+| CSV, 2.3 MB | 50,000 | ~105 s | ~196 MB |
+| CSV, 9.4 MB (near the 10 MB cap) | 200,000 | ~7 min | ~330 MB |
+| XLSX, 3.7 MB | 200,000 | ~7 min | ~295 MB |
+
+Throughput is about **500 rows/second**, which works out to 5 database statements per row.
 
 Import templates (with the correct column headers) are downloadable at:
 - `GET /api/recipient-lists/template/csv`
@@ -754,8 +843,19 @@ Use the existing custom exceptions — no new classes needed in most cases:
 - `ResourceNotFoundException` → 404
 - `ConflictException` → 409
 - `BadRequestException` → 400
+- `UnauthorizedException` → 401
+- `AccessDeniedException` (Spring Security) → 403
 
-`GlobalExceptionHandler` catches them automatically.
+`GlobalExceptionHandler` catches them automatically. It also maps common client mistakes to 4xx instead of 500:
+
+| Cause | Status |
+|---|---|
+| Malformed JSON, unknown enum value, non-numeric id, missing request parameter | 400 |
+| Unknown route | 404 |
+| Wrong HTTP method | 405 |
+| Database constraint violation | 409 |
+
+To get the current user in a service, use `SecurityUtils.currentUser()`. It returns 401 instead of crashing when nobody is logged in.
 
 ---
 
@@ -782,7 +882,11 @@ Use the existing custom exceptions — no new classes needed in most cases:
 
 4. **Logging levels** — `application.yaml` has verbose DEBUG logging enabled for Spring Security, Web, and Data layers. Set these to `INFO` or `WARN` in production to avoid log volume and potential token leakage.
 
-5. **`server.forward-headers-strategy: native`** — Already configured. This ensures `X-Forwarded-For` and `X-Forwarded-Proto` are trusted when running behind a reverse proxy (Railway, Heroku, nginx, etc.).
+5. **Imports and restarts:** give the app a stop grace period of at least 30 s (for example `docker stop -t 35`) so running imports can finish. Docker's default is 10 s. Anything cut off is marked `failed` at the next startup. Tune `app.import.threads` / `app.import.queue-capacity` to your memory and database capacity.
+
+6. **Single instance:** startup import recovery assumes one app instance. If you run several against the same database, revisit `ImportRecovery` first.
+
+7. **`server.forward-headers-strategy: native`** — Already configured. This ensures `X-Forwarded-For` and `X-Forwarded-Proto` are trusted when running behind a reverse proxy (Railway, Heroku, nginx, etc.).
 
 ### Environment variable checklist for production
 
