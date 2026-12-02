@@ -19,6 +19,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -63,7 +64,16 @@ public class RecipientController {
         fileUploadRepository.save(upload);
 
         byte[] fileContent = file.getBytes();
-        fileUploadService.processImport(upload.getId(), fileContent, file.getOriginalFilename(), listId);
+        try {
+            fileUploadService.processImport(upload.getId(), fileContent, file.getOriginalFilename(), listId);
+        } catch (TaskRejectedException busy) {
+            // The import pool and its queue are full: refuse rather than pile up files in memory
+            upload.setStatus(UploadStatus.failed);
+            fileUploadRepository.save(upload);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                    "uploadId", upload.getId(),
+                    "message", "Too many imports are in progress. Please try again in a few minutes."));
+        }
 
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of(
                 "uploadId", upload.getId(),
