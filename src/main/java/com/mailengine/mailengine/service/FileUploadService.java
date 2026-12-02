@@ -5,10 +5,11 @@ import com.mailengine.mailengine.entity.*;
 import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import com.mailengine.mailengine.entity.enums.UploadStatus;
 import com.mailengine.mailengine.exception.BadRequestException;
+import com.mailengine.mailengine.exception.ConflictException;
+import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.*;
 import com.opencsv.CSVReader;
 import com.opencsv.CSVReaderBuilder;
-import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.openxml4j.opc.OPCPackage;
@@ -19,6 +20,9 @@ import org.apache.poi.xssf.eventusermodel.ReadOnlySharedStringsTable;
 import org.apache.poi.xssf.eventusermodel.XSSFReader;
 import org.apache.poi.xssf.eventusermodel.XSSFSheetXMLHandler;
 import org.apache.poi.xssf.usermodel.XSSFComment;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -30,6 +34,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.regex.Pattern;
 
 /**
@@ -59,48 +65,152 @@ public class FileUploadService {
 
     private static final List<String> REQUIRED_COLUMNS = List.of("email", "first_name", "last_name");
 
+    /** Mapping values that mean "don't import this column". */
+    private static final Set<String> IGNORE = Set.of("", "ignore", "skip", "none");
+
+    /** Longest value shown per column in the upload preview. */
+    private static final int PREVIEW_LENGTH = 100;
+
     private final FileUploadRepository fileUploadRepository;
     private final RecipientRepository recipientRepository;
     private final RecipientListRepository recipientListRepository;
     private final RecipientListMemberRepository recipientListMemberRepository;
     private final SuppressionListRepository suppressionListRepository;
+    private final PendingUploadFileRepository pendingUploadFileRepository;
     private final DataFormatter dataFormatter = new DataFormatter();
+
+    /** Mapped imports run on the same bounded pool as uploads (see {@link #applyMapping}). */
+    @Autowired
+    @Qualifier(ImportExecutorConfig.IMPORT_EXECUTOR)
+    private AsyncTaskExecutor importExecutor;
 
     @Async(ImportExecutorConfig.IMPORT_EXECUTOR)
     public void processImport(Long fileUploadId, byte[] fileContent, String originalFilename, Long listId) {
+        runImport(fileUploadId, fileContent, originalFilename, listId, null, null);
+    }
+
+    /**
+     * Imports a file into the list. {@code fieldToColumn} (email/first_name/last_name -> file column) is given
+     * when the user mapped the columns; without it the file's headers must be those names. A file whose headers
+     * don't match is kept for {@link #applyMapping}. Returns the run, or null if it could not even start.
+     */
+    private ImportRun runImport(Long fileUploadId, byte[] fileContent, String originalFilename, Long listId,
+                                Map<String, String> fieldToColumn, Map<String, String> requestedMapping) {
         try {
+            ImportRun run = start(fileUploadId, listId);
+            run.fieldToColumn = fieldToColumn;
+            if (requestedMapping != null) run.upload.setColumnMapping(new LinkedHashMap<>(requestedMapping));
             String name = originalFilename == null ? "" : originalFilename.toLowerCase(Locale.ROOT);
             if (name.endsWith(".xlsx")) {
-                doProcessXlsx(fileUploadId, fileContent, listId);
+                doProcessXlsx(run, fileContent);
             } else if (name.endsWith(".xls")) {
-                doProcessXls(fileUploadId, fileContent, listId);
+                doProcessXls(run, fileContent);
             } else {
-                doProcessCsv(fileUploadId, fileContent, listId);
+                doProcessCsv(run, fileContent);
             }
+            if (run.needsMapping) keepForMapping(fileUploadId, originalFilename, fileContent);
+            return run;
         } catch (RuntimeException | Error e) {
             // Anything the per-format handlers couldn't record themselves (e.g. a failure before the
             // import started, or an Error): make sure the upload doesn't stay 'processing'.
             log.error("Import of upload {} failed unexpectedly", fileUploadId, e);
             markFailed(fileUploadId);
             if (e instanceof Error error) throw error;
+            return null;
         }
     }
 
-    @Transactional
+    private void keepForMapping(Long fileUploadId, String fileName, byte[] content) {
+        try {
+            pendingUploadFileRepository.save(new PendingUploadFile(fileUploadId, fileName, content));
+            log.info("Upload {} needs its columns mapped; file kept until then", fileUploadId);
+        } catch (RuntimeException e) {
+            log.error("Could not keep the file of upload {} for column mapping", fileUploadId, e);
+        }
+    }
+
+    /**
+     * Imports an upload whose headers didn't match, using the user's column mapping. Accepts
+     * {@code {"E-mail": "email", ...}} (file column -> field) or {@code {"email": "E-mail", ...}} (field -> file
+     * column); a column mapped to "" or "ignore" is left out. Runs on the import pool and waits for the result.
+     */
     public ImportResult applyMapping(Long uploadId, Map<String, String> mapping) {
         FileUpload upload = fileUploadRepository.findById(uploadId)
-                .orElseThrow(() -> new BadRequestException("Upload not found"));
-        upload.setColumnMapping(new java.util.HashMap<>(mapping));
-        fileUploadRepository.save(upload);
-        return new ImportResult(
-                upload.getTotalRows(), upload.getImportedRows(),
-                upload.getSkippedRows(), upload.getDuplicateRows());
+                .orElseThrow(() -> new ResourceNotFoundException("Upload not found"));
+        PendingUploadFile file = pendingUploadFileRepository.findById(uploadId).orElseThrow(() ->
+                upload.getStatus() == UploadStatus.completed
+                        ? new ConflictException("This upload has already been imported")
+                        : new BadRequestException("This upload has no file waiting for column mapping. Upload the file again."));
+        Set<String> columns = upload.getColumnPreview() == null ? Set.of() : upload.getColumnPreview().keySet();
+        Map<String, String> fieldToColumn = toFieldToColumn(mapping, columns);
+        Long listId = upload.getRecipientList().getId();
+
+        if (fileUploadRepository.claim(uploadId, UploadStatus.failed, UploadStatus.processing) == 0) {
+            throw new ConflictException("This upload is already being imported");
+        }
+        Future<ImportRun> result;
+        try {
+            result = importExecutor.submit(() ->
+                    runImport(uploadId, file.getContent(), file.getFileName(), listId, fieldToColumn, mapping));
+        } catch (RuntimeException busy) {   // TaskRejectedException: the import pool and its queue are full
+            fileUploadRepository.claim(uploadId, UploadStatus.processing, UploadStatus.failed);
+            throw busy;
+        }
+        ImportRun run;
+        try {
+            run = result.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while importing upload " + uploadId, e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Import of upload " + uploadId + " failed", e.getCause());
+        }
+        if (run != null && run.upload.getStatus() == UploadStatus.completed) {
+            pendingUploadFileRepository.deleteById(uploadId);
+        }
+        FileUpload done = fileUploadRepository.findById(uploadId).orElseThrow();
+        return new ImportResult(done.getTotalRows(), done.getImportedRows(), done.getSkippedRows(), done.getDuplicateRows());
+    }
+
+    /** Turns the user's mapping into field -> normalized file column, or explains what's wrong with it. */
+    private static Map<String, String> toFieldToColumn(Map<String, String> mapping, Set<String> columns) {
+        Map<String, String> fieldToColumn = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : mapping.entrySet()) {
+            String key = normalizeHeader(entry.getKey());
+            String value = normalizeHeader(entry.getValue());
+            String field;
+            String column;
+            if (columns.contains(key) && (REQUIRED_COLUMNS.contains(value) || IGNORE.contains(value))) {
+                field = value;      // file column -> field
+                column = key;
+            } else if (REQUIRED_COLUMNS.contains(key) && (columns.contains(value) || IGNORE.contains(value))) {
+                field = key;        // field -> file column
+                column = value;
+            } else {
+                throw new BadRequestException(String.format(
+                        "Cannot map '%s' to '%s'. Columns in the file: %s. Fields: %s",
+                        entry.getKey(), entry.getValue(), String.join(", ", columns), String.join(", ", REQUIRED_COLUMNS)));
+            }
+            if (IGNORE.contains(field) || IGNORE.contains(column)) continue;
+            if (fieldToColumn.putIfAbsent(field, column) != null) {
+                throw new BadRequestException("More than one column is mapped to '" + field + "'");
+            }
+        }
+        List<String> missing = REQUIRED_COLUMNS.stream()
+                .filter(f -> !fieldToColumn.containsKey(f) && !columns.contains(f)).toList();
+        if (!missing.isEmpty()) {
+            throw new BadRequestException("Map a column to each of: " + String.join(", ", missing));
+        }
+        return fieldToColumn;
+    }
+
+    private static String normalizeHeader(String header) {
+        return header == null ? "" : header.replace("\uFEFF", "").trim().toLowerCase(Locale.ROOT);
     }
 
     // ── Formats ─────────────────────────────────────────────────────────────
 
-    private void doProcessCsv(Long fileUploadId, byte[] fileContent, Long listId) {
-        ImportRun run = start(fileUploadId, listId);
+    private void doProcessCsv(ImportRun run, byte[] fileContent) {
         // Excel's "CSV UTF-8" starts with a byte-order mark; skip it so the first header reads "email"
         int offset = hasUtf8Bom(fileContent) ? 3 : 0;
         try (CSVReader reader = new CSVReaderBuilder(new InputStreamReader(
@@ -116,10 +226,9 @@ public class FileUploadService {
                 String[] row = next;
                 run.row(i -> i < row.length ? row[i] : null);
             }
-            complete(run);
+            end(run);
         } catch (Exception e) {
-            log.error("CSV import failed for upload {}", fileUploadId, e);
-            fail(run);
+            failed(run, e, "CSV");
         }
     }
 
@@ -128,8 +237,7 @@ public class FileUploadService {
      * file has (the previous WorkbookFactory approach loaded the whole sheet and ran out of heap
      * at ~100-200k rows, far below the 10 MB upload limit). Formula cells yield their cached result.
      */
-    private void doProcessXlsx(Long fileUploadId, byte[] fileContent, Long listId) {
-        ImportRun run = start(fileUploadId, listId);
+    private void doProcessXlsx(ImportRun run, byte[] fileContent) {
         try (OPCPackage pkg = OPCPackage.open(new ByteArrayInputStream(fileContent))) {
             XSSFReader reader = new XSSFReader(pkg);
             Iterator<InputStream> sheets = reader.getSheetsData();
@@ -143,16 +251,14 @@ public class FileUploadService {
                 parser.parse(new InputSource(sheet));
             }
             if (!collector.headerSeen) throw new IllegalArgumentException("Excel file has no header row");
-            complete(run);
+            end(run);
         } catch (Exception e) {
-            log.error("Excel import failed for upload {}", fileUploadId, e);
-            fail(run);
+            failed(run, e, "Excel");
         }
     }
 
     /** Legacy .xls (max 65,536 rows, so loading the workbook is fine). Formulas are evaluated. */
-    private void doProcessXls(Long fileUploadId, byte[] fileContent, Long listId) {
-        ImportRun run = start(fileUploadId, listId);
+    private void doProcessXls(ImportRun run, byte[] fileContent) {
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(fileContent))) {
             if (wb.getNumberOfSheets() == 0) throw new IllegalArgumentException("No sheets found in Excel file");
             Sheet sheet = wb.getSheetAt(0);
@@ -175,10 +281,9 @@ public class FileUploadService {
                     return cell == null ? null : dataFormatter.formatCellValue(cell, evaluator);
                 });
             }
-            complete(run);
+            end(run);
         } catch (Exception e) {
-            log.error("Excel import failed for upload {}", fileUploadId, e);
-            fail(run);
+            failed(run, e, "Excel");
         }
     }
 
@@ -279,6 +384,23 @@ public class FileUploadService {
         finish(run, UploadStatus.failed);
     }
 
+    /** End of the file: a file whose columns still need mapping is 'failed' until the user maps them. */
+    private void end(ImportRun run) {
+        if (run.needsMapping) fail(run);
+        else complete(run);
+    }
+
+    private void failed(ImportRun run, Exception e, String fileType) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof StopReading) {   // first row read for the preview of a file that needs mapping
+                end(run);
+                return;
+            }
+        }
+        log.error("{} import failed for upload {}", fileType, run.upload.getId(), e);
+        fail(run);
+    }
+
     private void finish(ImportRun run, UploadStatus status) {
         // Rows imported before a failure stay imported, so the count must reflect them either way
         recipientListRepository.refreshRecipientCount(run.listId);
@@ -318,7 +440,12 @@ public class FileUploadService {
         final RecipientList list;
         final Long listId;
         final ImportStats stats = new ImportStats();
+        /** email/first_name/last_name -> normalized file column, when the user mapped the columns. */
+        Map<String, String> fieldToColumn;
+        /** The headers don't contain email/first_name/last_name and no mapping was given. */
+        boolean needsMapping;
         private Map<String, Integer> columns = Map.of();
+        private List<String> headerNames = List.of();
 
         ImportRun(FileUpload upload, RecipientList list, Long listId) {
             this.upload = upload;
@@ -329,25 +456,55 @@ public class FileUploadService {
         void setHeaders(List<String> headers, String fileType) {
             Map<String, Integer> index = new LinkedHashMap<>();
             Map<String, Object> preview = new LinkedHashMap<>();
+            List<String> names = new ArrayList<>();
             for (int i = 0; i < headers.size(); i++) {
-                String h = headers.get(i) == null ? "" : headers.get(i).replace("﻿", "").trim().toLowerCase(Locale.ROOT);
+                String h = normalizeHeader(headers.get(i));
                 index.putIfAbsent(h, i);
-                preview.put(h, "");
+                preview.putIfAbsent(h, "");
+                names.add(h);
             }
             upload.setColumnPreview(preview);
-            for (String required : REQUIRED_COLUMNS) {
-                if (!index.containsKey(required)) {
-                    throw new BadRequestException(String.format(
-                            "%s file is missing required column: '%s'. Expected columns: email, first_name, last_name",
-                            fileType, required));
+            headerNames = names;
+            if (fieldToColumn != null) {
+                for (Map.Entry<String, String> mapped : fieldToColumn.entrySet()) {
+                    Integer column = index.get(mapped.getValue());
+                    if (column == null) {
+                        throw new BadRequestException("Column '" + mapped.getValue() + "' is not in the file");
+                    }
+                    index.put(mapped.getKey(), column);
                 }
+            }
+            List<String> missing = REQUIRED_COLUMNS.stream().filter(r -> !index.containsKey(r)).toList();
+            if (!missing.isEmpty()) {
+                if (fieldToColumn != null) {
+                    throw new BadRequestException("Map a column to each of: " + String.join(", ", missing));
+                }
+                log.info("{} upload {} is missing column(s) {}: waiting for a column mapping",
+                        fileType, upload.getId(), missing);
+                needsMapping = true;
             }
             columns = index;
         }
 
+        /** Shows the first data row's values next to each header, for the column-mapping screen. */
+        private void fillPreview(java.util.function.IntFunction<String> valueAt) {
+            Map<String, Object> preview = new LinkedHashMap<>();
+            for (int i = 0; i < headerNames.size(); i++) {
+                String v = valueAt.apply(i);
+                v = v == null ? "" : v.trim();
+                preview.putIfAbsent(headerNames.get(i), v.length() > PREVIEW_LENGTH ? v.substring(0, PREVIEW_LENGTH) : v);
+            }
+            upload.setColumnPreview(preview);
+        }
+
         /** Handles one data row; a failure is logged and counted as skipped, never fatal. */
         void row(java.util.function.IntFunction<String> valueAt) {
+            if (needsMapping) {
+                fillPreview(valueAt);
+                throw StopReading.INSTANCE;   // nothing is imported until the columns are mapped
+            }
             stats.totalRows++;
+            if (stats.totalRows == 1) fillPreview(valueAt);
             String email = value(valueAt, "email");
             try {
                 processRow(this, email, value(valueAt, "first_name"), value(valueAt, "last_name"));
@@ -403,6 +560,15 @@ public class FileUploadService {
                 Map<Integer, String> snapshot = new HashMap<>(cells);
                 run.row(snapshot::get);
             }
+        }
+    }
+
+    /** Stops reading a file once its preview row is read, when its columns need mapping first. */
+    private static final class StopReading extends RuntimeException {
+        static final StopReading INSTANCE = new StopReading();
+
+        private StopReading() {
+            super("columns need mapping", null, false, false);
         }
     }
 

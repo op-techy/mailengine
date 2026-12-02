@@ -16,6 +16,7 @@ import com.mailengine.mailengine.repository.EmailVerificationTokenRepository;
 import com.mailengine.mailengine.repository.PasswordResetTokenRepository;
 import com.mailengine.mailengine.repository.UserRepository;
 import com.mailengine.mailengine.security.JwtService;
+import com.mailengine.mailengine.security.TokenHashing;
 import com.mailengine.mailengine.support.Requests;
 import com.mailengine.mailengine.support.TestUsers;
 import org.junit.jupiter.api.AfterEach;
@@ -44,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -304,17 +306,21 @@ class AuthServiceTest {
             verify(passwordResetTokenRepository).save(saved.capture());
             PasswordResetToken token = saved.getValue();
             assertThat(token.getUser()).isSameAs(user);
-            assertThat(token.getToken()).hasSizeGreaterThanOrEqualTo(32);
             assertThat(token.getExpiresAt())
                     .isCloseTo(Instant.now().plus(Duration.ofHours(1)), within(Duration.ofSeconds(5)));
-            verify(emailService).sendPasswordResetEmail("editor@example.com", token.getToken());
+            ArgumentCaptor<String> emailed = ArgumentCaptor.forClass(String.class);
+            verify(emailService).sendPasswordResetEmail(eq("editor@example.com"), emailed.capture());
+            assertThat(emailed.getValue()).hasSizeGreaterThanOrEqualTo(32);
+            // Only the hash is stored, so a database reader can't use the link
+            assertThat(token.getToken()).isEqualTo(TokenHashing.sha256Hex(emailed.getValue()))
+                    .isNotEqualTo(emailed.getValue());
         }
 
         @Test
         void validTokenResetsPasswordOnceAndClearsForcedChange() {
             user.setMustChangePwd(true);
             PasswordResetToken token = new PasswordResetToken("tok", user, Instant.now().plusSeconds(600));
-            when(passwordResetTokenRepository.findByToken("tok")).thenReturn(Optional.of(token));
+            when(passwordResetTokenRepository.findByToken(TokenHashing.sha256Hex("tok"))).thenReturn(Optional.of(token));
 
             authService.resetPassword(reset("tok", "BrandNewPass9"));
 
@@ -326,7 +332,7 @@ class AuthServiceTest {
 
         @Test
         void unknownTokenIsRejected() {
-            when(passwordResetTokenRepository.findByToken("nope")).thenReturn(Optional.empty());
+            when(passwordResetTokenRepository.findByToken(TokenHashing.sha256Hex("nope"))).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> authService.resetPassword(reset("nope", "BrandNewPass9")))
                     .isInstanceOf(BadRequestException.class);
@@ -337,7 +343,7 @@ class AuthServiceTest {
         void usedTokenCannotBeReplayed() {
             PasswordResetToken token = new PasswordResetToken("tok", user, Instant.now().plusSeconds(600));
             token.setUsed(true);
-            when(passwordResetTokenRepository.findByToken("tok")).thenReturn(Optional.of(token));
+            when(passwordResetTokenRepository.findByToken(TokenHashing.sha256Hex("tok"))).thenReturn(Optional.of(token));
             String before = user.getPasswordHash();
 
             assertThatThrownBy(() -> authService.resetPassword(reset("tok", "BrandNewPass9")))
@@ -348,7 +354,7 @@ class AuthServiceTest {
         @Test
         void expiredTokenIsRejected() {
             PasswordResetToken token = new PasswordResetToken("tok", user, Instant.now().minusSeconds(1));
-            when(passwordResetTokenRepository.findByToken("tok")).thenReturn(Optional.of(token));
+            when(passwordResetTokenRepository.findByToken(TokenHashing.sha256Hex("tok"))).thenReturn(Optional.of(token));
 
             assertThatThrownBy(() -> authService.resetPassword(reset("tok", "BrandNewPass9")))
                     .isInstanceOf(BadRequestException.class);
@@ -365,7 +371,7 @@ class AuthServiceTest {
         void validTokenVerifiesEmailAndIsConsumed() {
             user.setEmailVerified(false);
             EmailVerificationToken token = new EmailVerificationToken("v", user, Instant.now().plusSeconds(600));
-            when(verificationTokenRepository.findByToken("v")).thenReturn(Optional.of(token));
+            when(verificationTokenRepository.findByToken(TokenHashing.sha256Hex("v"))).thenReturn(Optional.of(token));
 
             authService.verifyEmail("v");
 
@@ -378,9 +384,9 @@ class AuthServiceTest {
             EmailVerificationToken used = new EmailVerificationToken("u", user, Instant.now().plusSeconds(600));
             used.setUsed(true);
             EmailVerificationToken expired = new EmailVerificationToken("e", user, Instant.now().minusSeconds(1));
-            when(verificationTokenRepository.findByToken("u")).thenReturn(Optional.of(used));
-            when(verificationTokenRepository.findByToken("e")).thenReturn(Optional.of(expired));
-            when(verificationTokenRepository.findByToken("x")).thenReturn(Optional.empty());
+            when(verificationTokenRepository.findByToken(TokenHashing.sha256Hex("u"))).thenReturn(Optional.of(used));
+            when(verificationTokenRepository.findByToken(TokenHashing.sha256Hex("e"))).thenReturn(Optional.of(expired));
+            when(verificationTokenRepository.findByToken(TokenHashing.sha256Hex("x"))).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> authService.verifyEmail("u")).isInstanceOf(BadRequestException.class);
             assertThatThrownBy(() -> authService.verifyEmail("e")).isInstanceOf(BadRequestException.class);

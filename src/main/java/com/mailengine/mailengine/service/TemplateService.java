@@ -4,6 +4,7 @@ import com.mailengine.mailengine.dto.request.CreateTemplateRequest;
 import com.mailengine.mailengine.dto.response.TemplateResponse;
 import com.mailengine.mailengine.entity.Template;
 import com.mailengine.mailengine.entity.User;
+import com.mailengine.mailengine.exception.BadRequestException;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.TemplateRepository;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +16,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Map;
 
 @Slf4j
@@ -73,11 +76,21 @@ public class TemplateService {
     }
 
     public String parseUploadedHtml(MultipartFile file) {
-        try {
-            return new String(file.getBytes());
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to parse HTML file", e);
+        String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
+        if (!name.endsWith(".html") && !name.endsWith(".htm")) {
+            throw new BadRequestException("Only .html or .htm files can be uploaded as templates");
         }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (java.io.IOException e) {
+            throw new BadRequestException("Could not read the uploaded file");
+        }
+        // NUL bytes never occur in an HTML text file: this is a binary file with an .html name
+        for (byte b : bytes) {
+            if (b == 0) throw new BadRequestException("The uploaded file is not a text HTML file");
+        }
+        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     public void deleteTemplate(Long id) {
