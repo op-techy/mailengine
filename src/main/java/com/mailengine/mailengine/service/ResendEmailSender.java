@@ -15,13 +15,17 @@ public class ResendEmailSender implements EmailSender {
 
     private static final Logger log = LoggerFactory.getLogger(ResendEmailSender.class);
 
-    @Value("${RESEND_API_KEY}")
+    @Value("${RESEND_API_KEY:}")
     private String apiKey;
 
     private Resend resend;
 
     @PostConstruct
     public void init() {
+        if (apiKey == null || apiKey.isBlank()) {
+            log.info("RESEND_API_KEY not set: Resend is skipped and emails go to SES/SMTP");
+            return;
+        }
         this.resend = new Resend(apiKey);
         log.info("ResendEmailSender initialized with API key");
     }
@@ -29,6 +33,7 @@ public class ResendEmailSender implements EmailSender {
     @Override
     public String send(String toEmail, String fromName, String fromEmail,
                        String subject, String htmlContent) {
+        if (resend == null) return null;   // not configured: the caller falls back to the next sender
         try {
             String from = String.format("%s <%s>", fromName, fromEmail);
 

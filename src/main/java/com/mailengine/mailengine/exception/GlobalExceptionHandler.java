@@ -55,6 +55,13 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse(409, ex.getMessage(), null));
     }
 
+    // ── Feature whose settings are not configured on this server ─────────────
+    @ExceptionHandler(NotConfiguredException.class)
+    public ResponseEntity<ErrorResponse> handleNotConfigured(NotConfiguredException ex) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(new ErrorResponse(503, ex.getMessage(), null));
+    }
+
     // ── Business-logic "bad request" ─────────────────────────────────────────
     @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<ErrorResponse> handleBadRequest(BadRequestException ex) {

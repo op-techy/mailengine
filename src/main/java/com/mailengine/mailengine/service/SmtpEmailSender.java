@@ -6,6 +6,7 @@ import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Component;
 
@@ -34,6 +35,9 @@ public class SmtpEmailSender implements EmailSender {
 
     private final JavaMailSender javaMailSender;
 
+    private final java.util.concurrent.atomic.AtomicBoolean notConfiguredWarned =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     /**
      * Sends a single HTML email via SMTP.
      *
@@ -53,6 +57,14 @@ public class SmtpEmailSender implements EmailSender {
     @Override
     public String send(String toEmail, String fromName, String fromEmail,
                        String subject, String htmlContent) {
+        // MailConfig always turns SMTP auth on, so without MAIL_USERNAME there is no usable SMTP account
+        if (javaMailSender instanceof JavaMailSenderImpl impl
+                && (impl.getUsername() == null || impl.getUsername().isBlank())) {
+            if (notConfiguredWarned.compareAndSet(false, true)) {
+                log.warn("SMTP is not configured (MAIL_USERNAME unset): skipping SMTP sends");
+            }
+            return null;
+        }
         try {
             MimeMessage message = javaMailSender.createMimeMessage();
             // true = multipart message; "UTF-8" = charset for all parts

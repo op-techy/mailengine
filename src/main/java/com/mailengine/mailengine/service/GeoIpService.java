@@ -24,11 +24,16 @@ public class GeoIpService {
      *
      * @param token IPinfo API token (injected from application.yaml)
      */
-    public GeoIpService(@Value("${ipinfo.token}") String token) {
-        this.ipInfo = new IPinfo.Builder()
-                .setToken(token)
-                .build();
-        log.info("GeoIpService initialized with IPinfo API (no local database)");
+    public GeoIpService(@Value("${ipinfo.token:}") String token) {
+        if (token == null || token.isBlank()) {
+            this.ipInfo = null;
+            log.info("IPINFO_TOKEN not set: tracking events are stored without country/city");
+        } else {
+            this.ipInfo = new IPinfo.Builder()
+                    .setToken(token)
+                    .build();
+            log.info("GeoIpService initialized with IPinfo API (no local database)");
+        }
     }
 
     /**
@@ -38,6 +43,7 @@ public class GeoIpService {
      * @return IPResponse containing city, country, coordinates, etc., or null if lookup fails
      */
     public IPResponse lookup(String ipAddress) {
+        if (ipInfo == null) return null;
         try {
             return ipInfo.lookupIP(ipAddress);
         } catch (Exception e) {

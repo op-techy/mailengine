@@ -19,6 +19,9 @@ RUN --mount=type=cache,target=/root/.gradle \
 # Stage 2: Runtime with Java 21 JRE
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
-COPY --from=build /app/build/libs/*.jar app.jar
+# Run as an unprivileged user, not root
+RUN addgroup -S app && adduser -S app -G app
+COPY --from=build --chown=app:app /app/build/libs/*.jar app.jar
+USER app
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

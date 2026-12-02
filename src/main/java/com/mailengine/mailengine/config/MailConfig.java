@@ -16,7 +16,7 @@ import java.util.Properties;
  * <p>Supports Brevo (formerly Sendinblue), Gmail, or any SMTP provider by
  * changing the host/port in the environment variables below.
  *
- * <p>Required environment variables:
+ * <p>Environment variables (only needed when emails actually go out over SMTP):
  * <pre>
  *   MAIL_HOST      — SMTP server hostname (e.g. smtp-relay.brevo.com)
  *   MAIL_PORT      — SMTP port (587 for STARTTLS, 465 for SSL)
@@ -36,11 +36,11 @@ public class MailConfig {
     private int port;
 
     /** SMTP username for authentication. */
-    @Value("${MAIL_USERNAME}")
+    @Value("${MAIL_USERNAME:}")
     private String username;
 
     /** SMTP password or API key for authentication. */
-    @Value("${MAIL_PASSWORD}")
+    @Value("${MAIL_PASSWORD:}")
     private String password;
 
     /**

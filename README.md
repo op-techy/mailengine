@@ -119,7 +119,7 @@ Public tracking (no auth):
 
 ```
 src/main/java/com/mailengine/mailengine/
-├── config/           # Spring beans: AwsConfig, SecurityConfig, MailConfig, CorsConfig, OpenApiConfig
+├── config/           # Spring beans: AwsConfig, SecurityConfig (incl. CORS), MailConfig, OpenApiConfig
 ├── controller/       # REST controllers (one file per resource)
 ├── dto/
 │   ├── request/      # Inbound JSON bodies
@@ -258,16 +258,16 @@ The app reads all configuration from environment variables via `.env` (loaded by
 | `DB_PASSWORD` | `secret` | Database password |
 | `JWT_SECRET` | *(32-char base64 string)* | HMAC signing key for JWTs. Generate with `openssl rand -base64 32` |
 | `JWT_EXPIRATION` | `86400000` | Token TTL in milliseconds (86400000 = 24 h) |
-| `APP_BASE_URL` | `http://localhost:8080` | Base URL used to build tracking links inside emails. Must be publicly reachable by email clients. Use your ngrok URL locally. |
+| `APP_BASE_URL` | `http://localhost:8080` | Base URL used to build tracking links inside emails, and the server Swagger UI calls. Must be publicly reachable by email clients. Use your ngrok URL locally. |
+| `AWS_FROM_EMAIL` | `hello@yourdomain.com` | Sender address for transactional emails (invites, password resets). Must be verified with your sender. |
 
 ### Email sending
 
-At least one of the three senders must be configured. The `CompositeEmailSender` tries them in order: Resend → SES → SMTP.
+To send real email, configure at least one of the three senders. The `CompositeEmailSender` tries them in order: Resend → SES → SMTP, and skips any that isn't configured. None of them is needed to start the app, and none is used with `SPRING_PROFILES_ACTIVE=mock-email`.
 
 | Variable | Example | Description |
 |---|---|---|
 | `RESEND_API_KEY` | `re_xxxxxxxxxxxx` | Resend API key (primary sender) |
-| `AWS_FROM_EMAIL` | `hello@yourdomain.com` | Verified sender address (used by SES and as fallback From) |
 | `MAIL_HOST` | `smtp.resend.com` | SMTP host |
 | `MAIL_PORT` | `587` | SMTP port (STARTTLS) |
 | `MAIL_USERNAME` | `resend` | SMTP username |
@@ -275,19 +275,23 @@ At least one of the three senders must be configured. The `CompositeEmailSender`
 
 ### AWS
 
+All optional. Without them the app starts, SES is skipped, and image uploads return an error.
+
 | Variable | Example | Description |
 |---|---|---|
-| `AWS_REGION` | `eu-north-1` | AWS region for SES and S3 |
-| `AWS_ACCESS_KEY_ID` | `AKIA…` | IAM access key |
+| `AWS_REGION` | `eu-north-1` | AWS region for SES and S3 (default `us-east-1`) |
+| `AWS_ACCESS_KEY_ID` | `AKIA…` | IAM access key. Leave both keys unset to use the AWS SDK's default credentials chain (for example an IAM role) |
 | `AWS_SECRET_ACCESS_KEY` | `…` | IAM secret key |
 | `AWS_S3_BUCKET` | `mailengine-assets` | S3 bucket for template images and uploads |
 
-### Optional enrichment
+### Optional
 
 | Variable | Example | Description |
 |---|---|---|
-| `IPINFO_TOKEN` | `abc123def456` | IPinfo API token for IP → country/city lookup on tracking events |
+| `CORS_ALLOWED_ORIGINS` | `https://app.yourdomain.com` | Comma-separated browser origins allowed to call the API. Default `*` (any origin) |
+| `IPINFO_TOKEN` | `abc123def456` | IPinfo API token for IP → country/city lookup on tracking events. Without it, events are stored without location |
 | `SPRING_PROFILES_ACTIVE` | `mock-email` | Set to `mock-email` to log emails to console instead of sending them |
+| `LOGGING_LEVEL_<PACKAGE>` | `LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_SECURITY=DEBUG` | Raise logging for one package while debugging. Everything logs at `INFO` by default |
 
 ---
 
@@ -884,9 +888,9 @@ To get the current user in a service, use `SecurityUtils.currentUser()`. It retu
 
 2. **`JWT_SECRET`** — Must be at minimum 32 characters. Rotate it only during a maintenance window (all existing tokens become invalid).
 
-3. **CORS** — `application.yaml` currently allows all origins. Restrict `spring.mvc.cors.allowed-origins` to your frontend domain before going to production.
+3. **CORS** — any origin may call the API by default. Set `CORS_ALLOWED_ORIGINS` to your frontend's domain(s) in production. Browsers never send cookies or other credentials: auth is the `Authorization: Bearer` header.
 
-4. **Logging levels** — `application.yaml` has verbose DEBUG logging enabled for Spring Security, Web, and Data layers. Set these to `INFO` or `WARN` in production to avoid log volume and potential token leakage.
+4. **Logging levels** — everything logs at `INFO`. Raise a package with `LOGGING_LEVEL_<PACKAGE>=DEBUG` only while debugging: Spring's DEBUG output includes request details.
 
 5. **Imports and restarts:** give the app a stop grace period of at least 30 s (for example `docker stop -t 35`) so running imports can finish. Docker's default is 10 s. Anything cut off is marked `failed` at the next startup. Tune `app.import.threads` / `app.import.queue-capacity` to your memory and database capacity.
 
@@ -899,10 +903,10 @@ To get the current user in a service, use `SecurityUtils.currentUser()`. It retu
 ```
 DB_HOST, DB_PORT, DB_NAME, DB_USERNAME, DB_PASSWORD
 JWT_SECRET, JWT_EXPIRATION
-APP_BASE_URL
-RESEND_API_KEY  (or MAIL_HOST/MAIL_PORT/MAIL_USERNAME/MAIL_PASSWORD for SMTP)
-AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
-AWS_FROM_EMAIL, AWS_S3_BUCKET
+APP_BASE_URL, AWS_FROM_EMAIL
+CORS_ALLOWED_ORIGINS
+RESEND_API_KEY  (and/or SES via AWS_*, and/or MAIL_HOST/MAIL_PORT/MAIL_USERNAME/MAIL_PASSWORD for SMTP)
+AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (or an IAM role), AWS_S3_BUCKET
 IPINFO_TOKEN
 ```
 

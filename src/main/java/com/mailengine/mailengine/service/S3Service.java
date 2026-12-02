@@ -1,9 +1,9 @@
 package com.mailengine.mailengine.service;
 
+import com.mailengine.mailengine.exception.NotConfiguredException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -22,12 +22,11 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-//@Profile("!mock-email")   // <-- ADDED: disable in mock-email profile
 public class S3Service {
 
     private final S3Client s3Client;
 
-    @Value("${aws.s3.bucket}")
+    @Value("${aws.s3.bucket:}")
     private String bucketName;
 
     @Value("${aws.region}")
@@ -41,6 +40,9 @@ public class S3Service {
      * @return the public URL of the uploaded file
      */
     public String uploadFile(MultipartFile file, String folder) {
+        if (bucketName == null || bucketName.isBlank()) {
+            throw new NotConfiguredException("File uploads are not configured on this server (AWS_S3_BUCKET is not set)");
+        }
         String fileName = generateFileName(file.getOriginalFilename());
         String key = folder + "/" + fileName;
 
