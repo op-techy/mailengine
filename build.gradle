@@ -107,7 +107,27 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform {
-        excludeTags 'scale'   // slow, needs Docker: run with ./gradlew scaleTest
+        excludeTags 'scale', 'integration'   // need Docker: run with ./gradlew scaleTest / integrationTest
+    }
+}
+
+// Whole-app tests against a real Postgres (Testcontainers): campaign sending, webhooks, profiles. Needs Docker.
+tasks.register('integrationTest', Test) {
+    description = 'Runs the integration tests (tag "integration") against Postgres in Docker.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'integration'
+    }
+    systemProperty 'junit.jupiter.execution.timeout.default', '2m'   // a hang fails the test instead of the run
+    // Deliberately not UTC: catches code that mixes UTC timestamps with the database's local NOW()
+    systemProperty 'user.timezone', 'Africa/Lagos'
+    outputs.upToDateWhen { false }
+    environment 'TESTCONTAINERS_RYUK_DISABLED', 'true'
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        exceptionFormat = 'full'
     }
 }
 

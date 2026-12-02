@@ -3,8 +3,9 @@ package com.mailengine.mailengine.service;
 import com.mailengine.mailengine.dto.response.JobStatusResponse;
 import com.mailengine.mailengine.entity.*;
 import com.mailengine.mailengine.entity.enums.*;
+import com.mailengine.mailengine.exception.ConflictException;
+import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.*;
-import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -41,19 +42,19 @@ public class CampaignSendingService {
         Campaign campaign = findCampaignOrThrow(campaignId);
         if (campaign.getStatus() != CampaignStatus.draft
                 && campaign.getStatus() != CampaignStatus.scheduled) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Campaign cannot be sent. Current status: " + campaign.getStatus());
         }
 
         if (campaign.getTemplate() == null) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Campaign has no template. Assign one before sending.");
         }
         String templateHtml = campaign.getTemplate().getHtmlContent();
 
         List<Recipient> recipients = collectEligibleRecipients(campaign);
         if (recipients.isEmpty()) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "No eligible recipients. Everyone may be unsubscribed or suppressed.");
         }
         log.info("Campaign {}: {} eligible recipients", campaignId, recipients.size());
@@ -109,7 +110,7 @@ public class CampaignSendingService {
     public void sendTestEmail(Long campaignId, List<String> testEmails) {
         Campaign campaign = findCampaignOrThrow(campaignId);
         if (campaign.getTemplate() == null) {
-            throw new IllegalStateException("Campaign has no template assigned.");
+            throw new ConflictException("Campaign has no template assigned.");
         }
 
         String previewHtml = campaign.getTemplate().getHtmlContent()
@@ -133,13 +134,22 @@ public class CampaignSendingService {
         }
     }
 
+    /**
+     * Marks a scheduled campaign that could not be sent as failed. Only changes it if it is still 'scheduled',
+     * so a campaign someone sent by hand in the meantime is left alone.
+     */
+    @Transactional
+    public void markScheduledCampaignFailed(Long campaignId) {
+        campaignRepository.updateStatusIf(campaignId, CampaignStatus.scheduled, CampaignStatus.failed);
+    }
+
     // ─────────────────────────────────────────────────────────────────────────────
     // JOB STATUS
     // ─────────────────────────────────────────────────────────────────────────────
 
     public JobStatusResponse getJobStatus(Long campaignId) {
         CampaignJob job = campaignJobRepository.findByCampaignId(campaignId)
-                .orElseThrow(() -> new EntityNotFoundException(
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "No job found for campaign: " + campaignId));
 
         int processed = job.getSentCount() + job.getFailedCount();
@@ -165,11 +175,11 @@ public class CampaignSendingService {
     @Transactional
     public void pauseCampaign(Long campaignId) {
         CampaignJob job = campaignJobRepository.findByCampaignId(campaignId)
-                .orElseThrow(() -> new EntityNotFoundException(
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "No job found for campaign: " + campaignId));
 
         if (job.getStatus() != JobStatus.processing) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Only a processing campaign can be paused. Current status: " + job.getStatus());
         }
 
@@ -181,11 +191,11 @@ public class CampaignSendingService {
     @Transactional
     public void resumeCampaign(Long campaignId) {
         CampaignJob job = campaignJobRepository.findByCampaignId(campaignId)
-                .orElseThrow(() -> new EntityNotFoundException(
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "No job found for campaign: " + campaignId));
 
         if (job.getStatus() != JobStatus.paused) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Only a paused campaign can be resumed. Current status: " + job.getStatus());
         }
 
@@ -316,7 +326,7 @@ public class CampaignSendingService {
 
     private Campaign findCampaignOrThrow(Long id) {
         return campaignRepository.findById(id)
-                .orElseThrow(() -> new EntityNotFoundException(
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "Campaign not found: " + id));
     }
 }

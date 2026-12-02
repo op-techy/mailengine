@@ -1,0 +1,477 @@
+package com.mailengine.mailengine.integration;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mailengine.mailengine.dto.request.CampaignRequest;
+import com.mailengine.mailengine.entity.*;
+import com.mailengine.mailengine.entity.enums.RecipientStatus;
+import com.mailengine.mailengine.repository.*;
+import com.mailengine.mailengine.service.CampaignSendingService;
+import com.mailengine.mailengine.service.CampaignService;
+import com.mailengine.mailengine.service.CompositeEmailSender;
+import com.mailengine.mailengine.util.SnsMessageVerifier;
+import com.mailengine.mailengine.worker.EmailSenderWorker;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+
+/**
+ * The campaign pipeline end to end on a real database: create, send, the email worker, completion, pause,
+ * retries, SES webhooks, error codes and the engagement-scores endpoint.
+ *
+ * <p>The email provider is a Mockito mock, so no email ever leaves the machine.
+ */
+class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
+
+    @MockitoBean CompositeEmailSender emailSender;   // the @Primary EmailSender
+    @MockitoBean SnsMessageVerifier snsMessageVerifier;
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper objectMapper;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired EmailSenderWorker worker;
+    @Autowired com.mailengine.mailengine.worker.EmailQueueStore queueStore;
+    @Autowired CampaignService campaignService;
+    @Autowired CampaignSendingService sendingService;
+    @Autowired TemplateRepository templateRepository;
+    @Autowired RecipientListRepository listRepository;
+    @Autowired RecipientRepository recipientRepository;
+    @Autowired RecipientListMemberRepository memberRepository;
+
+    private final AtomicInteger messageIds = new AtomicInteger();
+
+    @BeforeEach
+    void cleanQueueAndAcceptEveryEmail() {
+        // Each test starts with an empty outbox, so the worker only ever sees this test's emails
+        jdbc.update("delete from email_queue");
+        jdbc.update("update campaign_jobs set status = 'completed' where status in ('processing', 'paused')");
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenAnswer(i -> "msg-" + messageIds.incrementAndGet());
+    }
+
+    // ── Timestamps ──────────────────────────────────────────────────────────
+
+    @Test
+    void creationTimesAreRecorded() throws Exception {
+        long templateId = template().getId();
+        long listId = listWith(1).getId();
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "name", "Audit", "subjectLine", "Hi", "fromName", "Team", "fromEmail", "team@example.test",
+                "templateId", templateId, "recipientListIds", List.of(listId)));
+        String response = mvc.perform(post("/api/campaigns").with(authentication(ADMIN))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andReturn().getResponse().getContentAsString();
+        long campaignId = objectMapper.readTree(response).get("id").asLong();
+
+        assertThat(jdbc.queryForObject("select created_at from campaigns where id = ?", Instant.class, campaignId))
+                .as("@CreatedDate is only filled when JPA auditing is enabled")
+                .isNotNull();
+        assertThat(jdbc.queryForObject("select created_at from recipient_lists where id = ?", Instant.class, listId))
+                .isNotNull();
+    }
+
+    // ── Sending and completion ──────────────────────────────────────────────
+
+    @Test
+    void finishedCampaignIsMarkedSentWithItsTotals() {
+        long id = sentCampaign(3);
+
+        drainQueue();
+
+        assertThat(campaignStatus(id)).isEqualTo("sent");
+        assertThat(jdbc.queryForObject("select total_sent from campaigns where id = ?", Integer.class, id)).isEqualTo(3);
+        assertThat(job(id)).containsEntry("status", "completed").containsEntry("sent_count", 3)
+                .containsEntry("failed_count", 0);
+    }
+
+    @Test
+    void emailsOfTwoCampaignsInOneBatchAreCountedForTheirOwnCampaign() {
+        long a = sentCampaign(2);
+        long b = sentCampaign(3);
+
+        worker.processEmailBatch();   // one batch of up to 20 holds all five emails
+
+        assertThat(job(a)).containsEntry("sent_count", 2).containsEntry("status", "completed");
+        assertThat(job(b)).containsEntry("sent_count", 3).containsEntry("status", "completed");
+        assertThat(campaignStatus(a)).isEqualTo("sent");
+        assertThat(campaignStatus(b)).isEqualTo("sent");
+    }
+
+    @Test
+    void pausingMidBatchLeavesNoEmailStuckAndResumeSendsTheRest() {
+        long id = sentCampaign(5);
+        AtomicInteger calls = new AtomicInteger();
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenAnswer(i -> {
+            if (calls.incrementAndGet() == 2) sendingService.pauseCampaign(id);   // the user clicks Pause
+            return "msg-" + messageIds.incrementAndGet();
+        });
+
+        worker.processEmailBatch();
+
+        assertThat(countQueue(id, "sent")).isEqualTo(2);
+        assertThat(countQueue(id, "sending")).as("unsent emails of a paused campaign must go back to pending").isZero();
+
+        sendingService.resumeCampaign(id);
+        drainQueue();
+
+        assertThat(countQueue(id, "sent")).isEqualTo(5);
+        assertThat(campaignStatus(id)).isEqualTo("sent");
+    }
+
+    @Test
+    void pausedCampaignDoesNotBlockOtherCampaigns() {
+        long paused = sentCampaign(25);   // more than one batch
+        sendingService.pauseCampaign(paused);
+        long other = sentCampaign(2);
+
+        worker.processEmailBatch();
+
+        assertThat(countQueue(other, "sent")).isEqualTo(2);
+        assertThat(countQueue(paused, "sent")).isZero();
+        assertThat(countQueue(paused, "sending")).isZero();
+    }
+
+    @Test
+    void emailRetriedAfterAFailureIsNotCountedAsFailed() {
+        long id = sentCampaign(2);
+        AtomicInteger calls = new AtomicInteger();
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenAnswer(i -> calls.incrementAndGet() == 1 ? null : "msg-" + messageIds.incrementAndGet());
+
+        worker.processEmailBatch();
+        assertThat(job(id)).as("a failure that will be retried is not a failure yet").containsEntry("failed_count", 0);
+
+        drainQueue();
+
+        assertThat(job(id)).containsEntry("sent_count", 2).containsEntry("failed_count", 0)
+                .containsEntry("status", "completed");
+    }
+
+    @Test
+    void emailThatFailsThreeTimesIsCountedOnceAndAnAllFailedCampaignIsFailed() {
+        long id = sentCampaign(1);
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(null);
+
+        drainQueue();
+
+        assertThat(countQueue(id, "failed")).isEqualTo(1);
+        assertThat(job(id)).containsEntry("failed_count", 1).containsEntry("sent_count", 0)
+                .containsEntry("status", "completed");
+        assertThat(campaignStatus(id)).isEqualTo("failed");
+    }
+
+    @Test
+    void emailsClaimedByAWorkerThatDiedAreRetriedOnceTheirClaimExpires() {
+        long id = sentCampaign(2);
+        // A worker claimed these, then the app crashed before sending: they sit in 'sending' with an expired claim
+        jdbc.update("update email_queue set status = 'sending', locked_until = ? where campaign_id = ?",
+                utc(Instant.now().minus(1, ChronoUnit.MINUTES)), id);
+
+        drainQueue();
+
+        assertThat(countQueue(id, "sent")).isEqualTo(2);
+        assertThat(campaignStatus(id)).isEqualTo("sent");
+    }
+
+    @Test
+    void claimedEmailsAreNotClaimedAgainWhileTheClaimIsValid() {
+        long id = sentCampaign(2);
+
+        assertThat(queueStore.claimBatch(20)).hasSize(2);
+
+        assertThat(queueStore.claimBatch(20))
+                .as("a 10-minute claim must not look expired (it did on servers not running in UTC)")
+                .isEmpty();
+        assertThat(countQueue(id, "sending")).isEqualTo(2);
+    }
+
+    @Test
+    void failedEmailWaitsForItsRetryDelay() {
+        long id = sentCampaign(1);
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(null);
+
+        worker.processEmailBatch();   // attempt 1 fails: retry in 2 minutes
+        worker.processEmailBatch();   // too early: must not try again
+
+        assertThat(jdbc.queryForObject("select attempts from email_queue where campaign_id = ?", Integer.class, id))
+                .as("the 2-minute retry delay was skipped on servers not running in UTC")
+                .isEqualTo(1);
+    }
+
+    @Test
+    void sendingTheSameCampaignTwiceAtOnceQueuesItOnce() throws Exception {
+        long id = draftCampaign(4);
+        CyclicBarrier together = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Integer> click = () -> {
+                together.await();
+                return mvc.perform(post("/api/campaigns/{id}/send", id).with(authentication(ADMIN)))
+                        .andReturn().getResponse().getStatus();
+            };
+            Future<Integer> first = pool.submit(click);
+            Future<Integer> second = pool.submit(click);
+            List<Integer> statuses = List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS));
+
+            assertThat(countQueue(id, "pending")).as("each recipient queued exactly once").isEqualTo(4);
+            assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    // ── Scheduling ──────────────────────────────────────────────────────────
+
+    @Test
+    void scheduledCampaignIsSentWhenItsTimeComes() {
+        long due = draftCampaign(2);
+        long later = draftCampaign(1);
+        jdbc.update("update campaigns set status = 'scheduled', scheduled_at = ? where id = ?",
+                utc(Instant.now().minus(1, ChronoUnit.MINUTES)), due);
+        jdbc.update("update campaigns set status = 'scheduled', scheduled_at = ? where id = ?",
+                utc(Instant.now().plus(1, ChronoUnit.DAYS)), later);
+
+        dispatcher().dispatchDueCampaigns();
+
+        assertThat(campaignStatus(due)).isEqualTo("sending");
+        assertThat(countQueue(due, "pending")).isEqualTo(2);
+        assertThat(campaignStatus(later)).as("not due yet").isEqualTo("scheduled");
+    }
+
+    @Test
+    void scheduledCampaignThatCannotBeSentIsMarkedFailedInsteadOfRetriedForever() {
+        long id = draftCampaign(0);   // no recipients: sending is impossible
+        jdbc.update("update campaigns set status = 'scheduled', scheduled_at = ? where id = ?",
+                utc(Instant.now().minus(1, ChronoUnit.MINUTES)), id);
+
+        dispatcher().dispatchDueCampaigns();
+
+        assertThat(campaignStatus(id)).isEqualTo("failed");
+    }
+
+    private com.mailengine.mailengine.worker.ScheduledCampaignDispatcher dispatcher() {
+        return applicationContext.getBean(com.mailengine.mailengine.worker.ScheduledCampaignDispatcher.class);
+    }
+
+    @Autowired org.springframework.context.ApplicationContext applicationContext;
+
+    // ── SES webhook ─────────────────────────────────────────────────────────
+
+    @Nested
+    class SesWebhook {
+
+        private String messageId;
+        private Recipient recipient;
+
+        @BeforeEach
+        void anEmailWasSent() {
+            when(snsMessageVerifier.verifySignature(anyString())).thenReturn(true);
+            long id = sentCampaign(1);
+            drainQueue();
+            Map<String, Object> row = jdbc.queryForMap(
+                    "select message_id, recipient_id from email_queue where campaign_id = ?", id);
+            messageId = (String) row.get("message_id");
+            recipient = recipientRepository.findById(((Number) row.get("recipient_id")).longValue()).orElseThrow();
+        }
+
+        @Test
+        void permanentBounceMarksTheRecipientBouncedAndSuppressesTheAddress() throws Exception {
+            assertThat(postSes("Bounce", "bounce", Map.of("bounceType", "Permanent"))).isEqualTo(200);
+
+            assertThat(recipientStatus()).isEqualTo(RecipientStatus.bounced);
+            assertThat(suppressedReason()).isEqualTo("bounced");
+            assertThat(events("bounce")).isEqualTo(1);
+        }
+
+        @Test
+        void transientBounceIsRecordedButDoesNotSuppress() throws Exception {
+            assertThat(postSes("Bounce", "bounce", Map.of("bounceType", "Transient"))).isEqualTo(200);
+
+            assertThat(recipientStatus()).isEqualTo(RecipientStatus.active);
+            assertThat(suppressedReason()).isNull();
+            assertThat(events("bounce")).isEqualTo(1);
+        }
+
+        @Test
+        void complaintMarksTheRecipientComplainedAndSuppressesTheAddress() throws Exception {
+            assertThat(postSes("Complaint", "complaint", Map.of())).isEqualTo(200);
+
+            assertThat(recipientStatus()).isEqualTo(RecipientStatus.complained);
+            assertThat(suppressedReason()).isEqualTo("complaint");
+        }
+
+        @Test
+        void deliveryIsOnlyRecorded() throws Exception {
+            assertThat(postSes("Delivery", "delivery", Map.of())).isEqualTo(200);
+
+            assertThat(recipientStatus()).isEqualTo(RecipientStatus.active);
+            assertThat(suppressedReason()).isNull();
+            assertThat(events("delivery")).isEqualTo(1);
+        }
+
+        private int postSes(String type, String key, Map<String, Object> details) throws Exception {
+            Map<String, Object> event = new HashMap<>(details);
+            event.put("recipients", List.of(Map.of("emailAddress", recipient.getEmail())));
+            if (type.equals("Delivery")) event.put("recipients", List.of(recipient.getEmail()));
+            Map<String, Object> message = Map.of(
+                    "notificationType", type, "mail", Map.of("messageId", messageId), key, event);
+            String body = objectMapper.writeValueAsString(Map.of(
+                    "Type", "Notification", "Message", objectMapper.writeValueAsString(message)));
+            return mvc.perform(post("/webhooks/ses").contentType(MediaType.TEXT_PLAIN).content(body))
+                    .andReturn().getResponse().getStatus();
+        }
+
+        private RecipientStatus recipientStatus() {
+            return recipientRepository.findById(recipient.getId()).orElseThrow().getStatus();
+        }
+
+        private String suppressedReason() {
+            List<String> r = jdbc.queryForList("select reason from suppression_list where email = ?",
+                    String.class, recipient.getEmail());
+            return r.isEmpty() ? null : r.get(0);
+        }
+
+        private int events(String type) {
+            return jdbc.queryForObject("select count(*) from tracking_events where recipient_id = ? and event_type = ?",
+                    Integer.class, recipient.getId(), type);
+        }
+    }
+
+    // ── Error codes ─────────────────────────────────────────────────────────
+
+    @Test
+    void ruleViolationsAre409AndMissingThingsAre404NotServerErrors() throws Exception {
+        long sending = sentCampaign(1);
+
+        assertThat(status(delete("/api/campaigns/{id}", sending))).as("delete a sending campaign").isEqualTo(409);
+        assertThat(status(post("/api/campaigns/{id}/send", sending))).as("send twice").isEqualTo(409);
+        assertThat(status(post("/api/campaigns/{id}/pause", sending + 999_999))).isEqualTo(404);
+        assertThat(status(get("/api/campaigns/{id}", 999_999))).isEqualTo(404);
+        assertThat(status(get("/api/templates/{id}", 999_999))).isEqualTo(404);
+        assertThat(status(get("/api/analytics/campaigns/{id}/overview", 999_999))).isEqualTo(404);
+        assertThat(status(get("/api/analytics/campaigns/{id}/links", 999_999))).isEqualTo(404);
+    }
+
+    private int status(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request)
+            throws Exception {
+        return mvc.perform(request.with(authentication(ADMIN))).andReturn().getResponse().getStatus();
+    }
+
+    // ── Engagement scores ───────────────────────────────────────────────────
+
+    @Test
+    void engagementScoresEndpointReturnsJson() throws Exception {
+        Recipient r = recipient("scored");
+        jdbc.update("insert into engagement_scores (recipient_id, score, category, campaigns_sent) values (?, 72.5, 'high', 4)",
+                r.getId());
+
+        var response = mvc.perform(get("/api/analytics/engagement-scores").with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getContentAsString()).contains(r.getEmail(), "72.5", "high");
+    }
+
+    // ── helpers ─────────────────────────────────────────────────────────────
+
+    private static final AtomicInteger SEQ = new AtomicInteger();
+
+    private Template template() {
+        Template t = new Template();
+        t.setName("T" + SEQ.incrementAndGet());
+        t.setHtmlContent("<html><body>Hi {{first_name}} <a href=\"https://example.com\">go</a></body></html>");
+        return templateRepository.save(t);
+    }
+
+    private Recipient recipient(String tag) {
+        Recipient r = new Recipient();
+        r.setEmail(tag + "-" + SEQ.incrementAndGet() + "-" + System.nanoTime() + "@it.test");
+        r.setFirstName("First");
+        r.setStatus(RecipientStatus.active);
+        return recipientRepository.save(r);
+    }
+
+    private RecipientList listWith(int recipients) {
+        RecipientList list = new RecipientList();
+        list.setName("L" + SEQ.incrementAndGet());
+        list.setRecipientCount(recipients);
+        list = listRepository.save(list);
+        for (int i = 0; i < recipients; i++) {
+            Recipient r = recipient("r");
+            RecipientListMemberId mid = new RecipientListMemberId();
+            mid.setRecipientListId(list.getId());
+            mid.setRecipientId(r.getId());
+            RecipientListMember m = new RecipientListMember();
+            m.setId(mid);
+            m.setRecipientList(list);
+            m.setRecipient(r);
+            memberRepository.save(m);
+        }
+        return list;
+    }
+
+    private long draftCampaign(int recipients) {
+        CampaignRequest req = new CampaignRequest();
+        req.setName("C" + SEQ.incrementAndGet());
+        req.setSubjectLine("Hello");
+        req.setFromName("Team");
+        req.setFromEmail("team@example.test");
+        req.setTemplateId(template().getId());
+        req.setRecipientListIds(List.of(listWith(recipients).getId()));
+        return campaignService.createCampaign(req).getId();
+    }
+
+    private long sentCampaign(int recipients) {
+        long id = draftCampaign(recipients);
+        sendingService.sendCampaign(id);
+        return id;
+    }
+
+    /** Runs the worker until nothing is left to send, letting retry back-offs expire immediately. */
+    private void drainQueue() {
+        for (int i = 0; i < 20; i++) {
+            jdbc.update("update email_queue set locked_until = null where status = 'pending'");
+            if (jdbc.queryForObject("select count(*) from email_queue where status in ('pending', 'sending')",
+                    Integer.class) == 0) return;
+            worker.processEmailBatch();
+        }
+    }
+
+    /** As the app stores it: Hibernate writes instants into TIMESTAMP columns as UTC wall-clock time. */
+    private static java.sql.Timestamp utc(Instant instant) {
+        return java.sql.Timestamp.valueOf(java.time.LocalDateTime.ofInstant(instant, java.time.ZoneOffset.UTC));
+    }
+
+    private String campaignStatus(long id) {
+        return jdbc.queryForObject("select status from campaigns where id = ?", String.class, id);
+    }
+
+    private Map<String, Object> job(long campaignId) {
+        return jdbc.queryForMap("select status, sent_count, failed_count from campaign_jobs where campaign_id = ?",
+                campaignId);
+    }
+
+    private int countQueue(long campaignId, String status) {
+        return jdbc.queryForObject("select count(*) from email_queue where campaign_id = ? and status = ?",
+                Integer.class, campaignId, status);
+    }
+}

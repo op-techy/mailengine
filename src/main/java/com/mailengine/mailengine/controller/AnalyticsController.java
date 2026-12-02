@@ -1,7 +1,7 @@
 package com.mailengine.mailengine.controller;
 
 import com.mailengine.mailengine.dto.response.analytics.*;
-import com.mailengine.mailengine.entity.EngagementScore;
+import com.mailengine.mailengine.dto.response.analytics.EngagementScoreResponse;
 import com.mailengine.mailengine.service.AnalyticsService;
 import com.mailengine.mailengine.service.EngagementScoreService;
 import lombok.RequiredArgsConstructor;
@@ -45,7 +45,7 @@ public class AnalyticsController {
     }
 
     @GetMapping("/engagement-scores")
-    public ResponseEntity<List<EngagementScore>> getEngagementScores() {
+    public ResponseEntity<List<EngagementScoreResponse>> getEngagementScores() {
         return ResponseEntity.ok(engagementScoreService.getScores());
     }
 

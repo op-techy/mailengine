@@ -10,11 +10,11 @@ import com.mailengine.mailengine.entity.RecipientList;
 import com.mailengine.mailengine.entity.Template;
 import com.mailengine.mailengine.entity.enums.CampaignStatus;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
+import com.mailengine.mailengine.exception.ConflictException;
 import com.mailengine.mailengine.repository.CampaignRecipientListRepository;
 import com.mailengine.mailengine.repository.CampaignRepository;
 import com.mailengine.mailengine.repository.RecipientListRepository;
 import com.mailengine.mailengine.repository.TemplateRepository;
-import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -90,7 +90,7 @@ public class CampaignService {
     public CampaignResponse updateCampaign(Long id, CampaignRequest request) {
         Campaign campaign = findOrThrow(id);
         if (campaign.getStatus() != CampaignStatus.draft) {
-            throw new IllegalStateException("Campaign cannot be edited. Status: " + campaign.getStatus());
+            throw new ConflictException("Campaign cannot be edited. Status: " + campaign.getStatus());
         }
         applyRequest(campaign, request);
 
@@ -108,7 +108,7 @@ public class CampaignService {
     public CampaignResponse scheduleCampaign(Long id, CampaignScheduleRequest request) {
         Campaign campaign = findOrThrow(id);
         if (campaign.getStatus() != CampaignStatus.draft) {
-            throw new IllegalStateException("Only draft campaigns can be scheduled.");
+            throw new ConflictException("Only draft campaigns can be scheduled.");
         }
         campaign.setScheduledAt(request.getScheduledAt());
         campaign.setTimezone(request.getTimezone());
@@ -120,14 +120,14 @@ public class CampaignService {
     public void deleteCampaign(Long id) {
         Campaign campaign = findOrThrow(id);
         if (campaign.getStatus() != CampaignStatus.draft) {
-            throw new IllegalStateException("Only draft campaigns can be deleted.");
+            throw new ConflictException("Only draft campaigns can be deleted.");
         }
         campaignRepository.delete(campaign);
     }
 
     private Campaign findOrThrow(Long id) {
         return campaignRepository.findById(id)
-                .orElseThrow(() -> new EntityNotFoundException("Campaign not found: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Campaign not found: " + id));
     }
 
     private void applyRequest(Campaign campaign, CampaignRequest request) {

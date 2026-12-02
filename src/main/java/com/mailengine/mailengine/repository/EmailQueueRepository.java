@@ -15,16 +15,6 @@ import java.util.Optional;
 @Repository
 public interface EmailQueueRepository extends JpaRepository<EmailQueue, Long> {
 
-    // Finds pending emails eligible for sending – used by the original two-step approach
-    @Query(value = """
-        SELECT * FROM email_queue
-        WHERE status = 'pending'
-          AND (locked_until IS NULL OR locked_until < NOW())
-        ORDER BY created_at
-        LIMIT :limit
-        FOR UPDATE SKIP LOCKED
-        """, nativeQuery = true)
-    List<EmailQueue> findPendingEmailsForSending(@Param("limit") int limit);
 
     // Locks claimed emails by updating their status and lock expiry in one query
     @Modifying
@@ -39,18 +29,31 @@ public interface EmailQueueRepository extends JpaRepository<EmailQueue, Long> {
                           @Param("errorMessage") String errorMessage,
                           @Param("sentAt") Instant sentAt);
 
+    // Timestamps are TIMESTAMP (no time zone) columns that Hibernate fills in UTC, while the database's NOW()
+    // is in the connection's time zone (the JVM's). Comparing against NOW() was off by the server's UTC offset
+    // (claims and retry delays expired early on any non-UTC server), so "now" is passed in, in UTC.
+    //
     // Combined claim query used by the worker – finds pending emails AND locks them
     // in a single round trip. FOR UPDATE SKIP LOCKED ensures two workers never
     // grab the same row simultaneously, like two cashiers serving different customers
+    //
+    // Also takes back emails left in 'sending' whose claim has expired (the worker that claimed them died
+    // before recording a result), and never takes emails of a paused campaign, so a paused campaign can't
+    // fill every batch and starve the others.
     @Query(value = """
-        SELECT * FROM email_queue
-        WHERE status = 'pending'
-          AND (locked_until IS NULL OR locked_until < NOW())
-        ORDER BY created_at
+        SELECT e.* FROM email_queue e
+        WHERE ((e.status = 'pending' AND (e.locked_until IS NULL OR e.locked_until < :nowUtc))
+            OR (e.status = 'sending' AND e.locked_until < :nowUtc))
+          AND NOT EXISTS (SELECT 1 FROM campaign_jobs j
+                          WHERE j.campaign_id = e.campaign_id AND j.status = 'paused')
+        ORDER BY e.created_at, e.id
         LIMIT :batchSize
-        FOR UPDATE SKIP LOCKED
+        FOR UPDATE OF e SKIP LOCKED
         """, nativeQuery = true)
-    List<EmailQueue> claimBatch(@Param("batchSize") int batchSize);
+    List<EmailQueue> claimBatch(@Param("batchSize") int batchSize, @Param("nowUtc") java.time.LocalDateTime nowUtc);
+
+    /** Emails of a campaign still waiting or in flight; zero means the campaign has finished. */
+    long countByCampaignIdAndStatusIn(Long campaignId, java.util.Collection<QueueStatus> statuses);
 
     // Counts remaining pending emails for a campaign – used by the worker to detect
     // when all emails have been processed and the job can be marked complete

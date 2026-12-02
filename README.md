@@ -379,6 +379,7 @@ Tests use **JUnit 6, Mockito and AssertJ**. There are two suites:
 | Command | What runs | Needs |
 |---|---|---|
 | `./gradlew test` | Unit and web-layer tests: auth, JWT, the full role × route permission matrix, user management, and import edge cases | Nothing |
+| `./gradlew integrationTest` | Whole-app tests against a real PostgreSQL: campaign sending, the email worker (pause, retries, completion, crashed workers), scheduled sends, SES webhooks, error codes, the `mock-email` profile | Docker |
 | `./gradlew scaleTest` | Import scale, concurrency, shutdown and recovery tests against a real PostgreSQL | Docker |
 
 ```bash
@@ -388,7 +389,9 @@ Tests use **JUnit 6, Mockito and AssertJ**. There are two suites:
 ./gradlew scaleTest -PimportRows=1000,50000 -PscaleHeap=512m
 ```
 
-Scale tests are tagged `scale` and are excluded from `./gradlew test`. They start `postgres:16-alpine` with Testcontainers, upload generated CSV/XLSX files through the real endpoint, and print each measurement as a `SCALE |` line. The same lines are appended to `build/scale-results.txt`.
+Integration tests are tagged `integration`, and scale tests are tagged `scale`. Both are excluded from `./gradlew test`. Integration tests run with the JVM in a non-UTC time zone (`Africa/Lagos`) on purpose, to catch code that mixes UTC timestamps with the database's local `NOW()`.
+
+Scale tests They start `postgres:16-alpine` with Testcontainers, upload generated CSV/XLSX files through the real endpoint, and print each measurement as a `SCALE |` line. The same lines are appended to `build/scale-results.txt`.
 
 Notes:
 - `MailengineApplicationTests.contextLoads` needs a full `.env` (database, mail, AWS) and fails without one.
@@ -403,6 +406,8 @@ Where things live:
 | `service/AuthServiceTest`, `service/UserServiceTest` | Login and lockout, password flows, admin-only user management |
 | `service/FileUploadServiceTest` | Import edge cases: headers and BOM, invalid rows, duplicates, Excel, failure paths |
 | `importscale/*` | Throughput, memory, bounded import pool, email isolation, restart recovery |
+| `integration/*` | Campaign pipeline end to end on PostgreSQL; the `mock-email` profile starts |
+| `worker/*`, `service/SesEventServiceTest`, `util/SnsMessageVerifierTest` | Worker decisions, scheduled sends, bounce/complaint handling, SNS signature checks |
 
 ---
 

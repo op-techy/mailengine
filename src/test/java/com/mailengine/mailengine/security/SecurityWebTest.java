@@ -16,6 +16,7 @@ import com.mailengine.mailengine.service.FileUploadService;
 import com.mailengine.mailengine.service.RecipientListService;
 import com.mailengine.mailengine.service.RecipientService;
 import com.mailengine.mailengine.service.TemplateService;
+import com.mailengine.mailengine.service.SesEventService;
 import com.mailengine.mailengine.service.TrackingService;
 import com.mailengine.mailengine.service.UserService;
 import com.mailengine.mailengine.support.TestUsers;
@@ -77,6 +78,7 @@ class SecurityWebTest {
     @MockitoBean FileUploadService fileUploadService;
     @MockitoBean TrackingService trackingService;
     @MockitoBean SnsMessageVerifier snsMessageVerifier;
+    @MockitoBean SesEventService sesEventService;
     @MockitoBean TrackingEventRepository trackingEventRepository;
     @MockitoBean EmailQueueRepository emailQueueRepository;
     @MockitoBean FileUploadRepository fileUploadRepository;

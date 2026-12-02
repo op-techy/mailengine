@@ -2,6 +2,7 @@ package com.mailengine.mailengine.service;
 
 import com.mailengine.mailengine.dto.response.analytics.*;
 import com.mailengine.mailengine.entity.Campaign;
+import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.CampaignRepository;
 import com.mailengine.mailengine.repository.TrackingEventRepository;
 import jakarta.persistence.EntityManager;
@@ -37,7 +38,7 @@ public class AnalyticsService {
      */
     public CampaignAnalyticsOverview getCampaignOverview(Long campaignId) {
         Campaign campaign = campaignRepository.findById(campaignId)
-                .orElseThrow(() -> new RuntimeException("Campaign not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Campaign not found"));
 
         // Get aggregated counts from tracking_events
         String jpql = """
@@ -138,7 +139,8 @@ public class AnalyticsService {
      * Returns click counts per unique link.
      */
     public List<LinkPerformance> getLinkPerformance(Long campaignId) {
-        Campaign campaign = campaignRepository.findById(campaignId).orElseThrow();
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResourceNotFoundException("Campaign not found"));
         int delivered = campaign.getTotalSent() != null ? campaign.getTotalSent() : 0;
 
         String sql = """

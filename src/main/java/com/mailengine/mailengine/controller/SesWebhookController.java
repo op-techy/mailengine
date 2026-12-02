@@ -2,22 +2,16 @@ package com.mailengine.mailengine.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mailengine.mailengine.entity.EmailQueue;
-import com.mailengine.mailengine.entity.TrackingEvent;
-import com.mailengine.mailengine.repository.EmailQueueRepository;
-import com.mailengine.mailengine.repository.TrackingEventRepository;
+import com.mailengine.mailengine.service.SesEventService;
 import com.mailengine.mailengine.util.SnsMessageVerifier;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.BufferedReader;
-import java.time.Instant;
-import java.util.Optional;
 
 /**
  * Receives AWS SNS webhook notifications about SES email events.
@@ -54,8 +48,7 @@ public class SesWebhookController {
 
     private final SnsMessageVerifier snsMessageVerifier;
     private final ObjectMapper objectMapper;
-    private final TrackingEventRepository trackingEventRepository;
-    private final EmailQueueRepository emailQueueRepository;
+    private final SesEventService sesEventService;
 
     /**
      * Receives and processes an SNS notification from AWS.
@@ -75,7 +68,6 @@ public class SesWebhookController {
      * @return 200 OK if processed, 400/401/500 on errors
      */
     @PostMapping("/ses")
-    @Transactional
     public ResponseEntity<String> handleSesWebhook(HttpServletRequest request) {
         // Read the raw body — SNS sends plain JSON text
         String body;
@@ -112,7 +104,7 @@ public class SesWebhookController {
                 // The actual SES event is JSON-encoded inside the Message string field
                 String message = root.path("Message").asText();
                 JsonNode messageNode = objectMapper.readTree(message);
-                processSesNotification(messageNode);
+                sesEventService.handle(messageNode);
                 return ResponseEntity.ok("OK");
             }
 
@@ -124,63 +116,4 @@ public class SesWebhookController {
         }
     }
 
-    /**
-     * Dispatches the SES notification to the appropriate handler based on type.
-     *
-     * @param messageNode the parsed SES event JSON
-     */
-    private void processSesNotification(JsonNode messageNode) {
-        String notificationType = messageNode.path("notificationType").asText();
-        JsonNode mail = messageNode.path("mail");
-        JsonNode event;
-
-        switch (notificationType) {
-            case "Bounce"    -> event = messageNode.path("bounce");
-            case "Complaint" -> event = messageNode.path("complaint");
-            case "Delivery"  -> event = messageNode.path("delivery");
-            default -> {
-                log.debug("Unhandled SES notification type: {}", notificationType);
-                return;
-            }
-        }
-
-        // Each event can affect multiple recipients (e.g. group bounce)
-        for (JsonNode recipientNode : event.path("recipients")) {
-            String email = recipientNode.path("emailAddress").asText();
-            processEventForRecipient(notificationType.toLowerCase(), email, mail);
-        }
-    }
-
-    /**
-     * Looks up the email queue row by SES messageId and creates a tracking event.
-     *
-     * <p>We store the SES messageId on the {@link EmailQueue} row when we send
-     * each email (see {@link com.mailengine.mailengine.worker.EmailSenderWorker}).
-     * This lets us precisely match bounce/delivery/complaint events back to the
-     * original campaign and recipient.
-     *
-     * @param eventType "bounce", "delivery", or "complaint"
-     * @param email     the affected recipient email address
-     * @param mail      the SNS {@code mail} node containing the SES messageId
-     */
-    private void processEventForRecipient(String eventType, String email, JsonNode mail) {
-        String messageId = mail.path("messageId").asText();
-
-        Optional<EmailQueue> queueOpt = emailQueueRepository.findByMessageId(messageId);
-        if (queueOpt.isEmpty()) {
-            log.warn("EmailQueue not found for messageId: {}", messageId);
-            return;
-        }
-
-        EmailQueue queue = queueOpt.get();
-        TrackingEvent event = new TrackingEvent();
-        event.setCampaign(queue.getCampaign());
-        event.setRecipient(queue.getRecipient());
-        event.setEventType(eventType);
-        event.setCreatedAt(Instant.now());
-        trackingEventRepository.save(event);
-
-        log.info("SES event: type={}, email={}, campaign={}",
-                eventType, email, queue.getCampaign().getId());
-    }
 }
