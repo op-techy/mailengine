@@ -13,7 +13,7 @@ public class UploadStatusResponse {
 
     private UploadStatus status;
 
-    /** First 5 rows of the uploaded file for the column-mapping UI. */
+    /** Each column with its value in the file's first data row, for the column-mapping UI. */
     private List<Map<String, String>> preview;
 
     /** Detected column headers — frontend maps these to system fields. */
@@ -23,4 +23,10 @@ public class UploadStatusResponse {
     private Integer importedRows;
     private Integer skippedRows;
     private Integer duplicateRows;
+
+    /**
+     * The file's headers aren't email/first_name/last_name: nothing was imported yet. Map its {@code columns}
+     * with POST /api/uploads/{id}/map to import it.
+     */
+    private boolean needsMapping;
 }

@@ -12,6 +12,7 @@ import com.mailengine.mailengine.repository.PasswordResetTokenRepository;
 import com.mailengine.mailengine.repository.UserRepository;
 import com.mailengine.mailengine.security.JwtService;
 import com.mailengine.mailengine.security.SecurityUtils;
+import com.mailengine.mailengine.security.TokenHashing;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -42,7 +43,7 @@ public class AuthService {
     }
 
     public void verifyEmail(String token) {
-        EmailVerificationToken evt = verificationTokenRepository.findByToken(token)
+        EmailVerificationToken evt = verificationTokenRepository.findByToken(TokenHashing.sha256Hex(token))
                 .orElseThrow(() -> new BadRequestException("Invalid or expired verification link"));
 
         if (evt.isUsed() || evt.isExpired()) {
@@ -129,14 +130,15 @@ public class AuthService {
         userRepository.findByEmailIgnoreCase(normalizeEmail(request.getEmail())).ifPresent(user -> {
             passwordResetTokenRepository.deleteByUserId(user.getId());
             String token = UUID.randomUUID().toString();
-            passwordResetTokenRepository.save(
-                    new PasswordResetToken(token, user, Instant.now().plus(1, ChronoUnit.HOURS)));
+            // Only the hash is stored; the token itself exists only in the email
+            passwordResetTokenRepository.save(new PasswordResetToken(
+                    TokenHashing.sha256Hex(token), user, Instant.now().plus(1, ChronoUnit.HOURS)));
             emailService.sendPasswordResetEmail(user.getEmail(), token);
         });
     }
 
     public void resetPassword(ResetPasswordRequest request) {
-        PasswordResetToken prt = passwordResetTokenRepository.findByToken(request.getToken())
+        PasswordResetToken prt = passwordResetTokenRepository.findByToken(TokenHashing.sha256Hex(request.getToken()))
                 .orElseThrow(() -> new BadRequestException("Invalid or expired reset link"));
         if (prt.isUsed() || prt.isExpired()) {
             throw new BadRequestException("Reset link has expired or already been used");

@@ -9,6 +9,7 @@ import com.mailengine.mailengine.service.CampaignSendingService;
 import com.mailengine.mailengine.service.CampaignService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -115,7 +116,7 @@ public class CampaignController {
     @PostMapping("/{id}/test")
     public ResponseEntity<Map<String, String>> sendTestEmail(
             @PathVariable Long id,
-            @RequestBody TestEmailRequest request
+            @Valid @RequestBody TestEmailRequest request
     ) {
         campaignSendingService.sendTestEmail(id, request.testEmails());
         return ResponseEntity.ok(Map.of("message", "Test email sent"));
@@ -160,6 +161,6 @@ public class CampaignController {
     // Request body for the test send endpoint.
     // A Java record keeps it concise — no need for a separate file.
     record TestEmailRequest(
-            @NotEmpty List<@Email String> testEmails
+            @NotEmpty List<@NotBlank @Email String> testEmails
     ) {}
 }

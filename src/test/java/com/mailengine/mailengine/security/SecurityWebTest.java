@@ -4,6 +4,7 @@ import com.mailengine.mailengine.entity.User;
 import com.mailengine.mailengine.entity.enums.Role;
 import com.mailengine.mailengine.repository.EmailQueueRepository;
 import com.mailengine.mailengine.repository.FileUploadRepository;
+import com.mailengine.mailengine.repository.PendingUploadFileRepository;
 import com.mailengine.mailengine.repository.RecipientListRepository;
 import com.mailengine.mailengine.repository.TrackingEventRepository;
 import com.mailengine.mailengine.repository.UserRepository;
@@ -82,6 +83,7 @@ class SecurityWebTest {
     @MockitoBean TrackingEventRepository trackingEventRepository;
     @MockitoBean EmailQueueRepository emailQueueRepository;
     @MockitoBean FileUploadRepository fileUploadRepository;
+    @MockitoBean PendingUploadFileRepository pendingUploadFileRepository;
     @MockitoBean RecipientListRepository recipientListRepository;
 
     private final Map<Role, User> users = Map.of(

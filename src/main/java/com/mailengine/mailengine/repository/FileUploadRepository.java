@@ -18,4 +18,13 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, Long> {
     @Modifying
     @Query("update FileUpload u set u.status = :to where u.status = :from")
     int updateStatus(@Param("from") UploadStatus from, @Param("to") UploadStatus to);
+
+    /**
+     * Moves one upload from {@code from} to {@code to} only if it is still in {@code from}; returns 1 if this
+     * caller won. Two requests to map the same upload at once: only one of them gets to import it.
+     */
+    @Transactional
+    @Modifying
+    @Query("update FileUpload u set u.status = :to where u.id = :id and u.status = :from")
+    int claim(@Param("id") Long id, @Param("from") UploadStatus from, @Param("to") UploadStatus to);
 }

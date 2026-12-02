@@ -4,10 +4,14 @@ import com.mailengine.mailengine.dto.response.UploadStatusResponse;
 import com.mailengine.mailengine.entity.FileUpload;
 import com.mailengine.mailengine.exception.BadRequestException;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
+import com.mailengine.mailengine.entity.enums.UploadStatus;
 import com.mailengine.mailengine.repository.FileUploadRepository;
+import com.mailengine.mailengine.repository.PendingUploadFileRepository;
 import com.mailengine.mailengine.service.FileUploadService;
 import com.mailengine.mailengine.service.TemplateService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -29,6 +33,7 @@ public class UploadController {
     private final TemplateService templateService;
     private final FileUploadService fileUploadService;
     private final FileUploadRepository fileUploadRepository;
+    private final PendingUploadFileRepository pendingUploadFileRepository;
 
     @PostMapping("/upload/image")
     public ResponseEntity<Map<String, String>> uploadImage(
@@ -73,7 +78,8 @@ public class UploadController {
                 upload.getTotalRows(),
                 upload.getImportedRows(),
                 upload.getSkippedRows(),
-                upload.getDuplicateRows()
+                upload.getDuplicateRows(),
+                upload.getStatus() == UploadStatus.failed && pendingUploadFileRepository.existsById(uploadId)
         ));
     }
 
@@ -92,7 +98,7 @@ public class UploadController {
      * @throws BadRequestException if the "mapping" key in the request body is null or empty
      */
     @PostMapping("/uploads/{uploadId}/map")
-    public ResponseEntity<Map<String, Object>> applyColumnMapping(
+    public ResponseEntity<?> applyColumnMapping(
             @PathVariable Long uploadId,
             @RequestBody Map<String, Map<String, String>> body) {
 
@@ -101,7 +107,14 @@ public class UploadController {
             throw new BadRequestException("mapping is required");
         }
 
-        FileUploadService.ImportResult result = fileUploadService.applyMapping(uploadId, mapping);
+        FileUploadService.ImportResult result;
+        try {
+            result = fileUploadService.applyMapping(uploadId, mapping);
+        } catch (TaskRejectedException busy) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                    "uploadId", uploadId,
+                    "message", "Too many imports are in progress. Please try again in a few minutes."));
+        }
 
         return ResponseEntity.ok(Map.of(
                 "imported", result.imported() != null ? result.imported() : 0,

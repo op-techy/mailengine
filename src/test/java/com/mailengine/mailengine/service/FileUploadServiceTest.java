@@ -7,6 +7,7 @@ import com.mailengine.mailengine.entity.RecipientListMember;
 import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import com.mailengine.mailengine.entity.enums.UploadStatus;
 import com.mailengine.mailengine.repository.FileUploadRepository;
+import com.mailengine.mailengine.repository.PendingUploadFileRepository;
 import com.mailengine.mailengine.repository.RecipientListMemberRepository;
 import com.mailengine.mailengine.repository.RecipientListRepository;
 import com.mailengine.mailengine.repository.RecipientRepository;
@@ -72,6 +73,7 @@ class FileUploadServiceTest {
     @Mock RecipientListRepository recipientListRepository;
     @Mock RecipientListMemberRepository memberRepository;
     @Mock SuppressionListRepository suppressionRepository;
+    @Mock PendingUploadFileRepository pendingUploadFileRepository;
 
     private FileUploadService service;
     private FileUpload upload;
@@ -88,7 +90,7 @@ class FileUploadServiceTest {
     @BeforeEach
     void setUp() {
         service = new FileUploadService(fileUploadRepository, recipientRepository,
-                recipientListRepository, memberRepository, suppressionRepository);
+                recipientListRepository, memberRepository, suppressionRepository, pendingUploadFileRepository);
 
         list = new RecipientList();
         list.setId(LIST_ID);

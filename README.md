@@ -518,7 +518,7 @@ Authorization: Bearer <jwt-token>
 | Method | Path | Description |
 |---|---|---|
 | GET | `/{uploadId}/status` | Poll file import progress and stats |
-| POST | `/{uploadId}/map` | Apply column mapping after initial upload |
+| POST | `/{uploadId}/map` | Import an upload whose headers didn't match, using a column mapping (see File Import) |
 
 ### Templates — `/api/templates`
 
@@ -530,7 +530,7 @@ Authorization: Bearer <jwt-token>
 | PUT | `/{id}` | Update template |
 | DELETE | `/{id}` | Delete template |
 | POST | `/{id}/duplicate` | Clone template (appends " (Copy)") |
-| POST | `/upload-html` | Parse a raw `.html` file, returns the HTML string |
+| POST | `/upload-html` | Read an `.html`/`.htm` file (UTF-8), returns the HTML string; other files get 400 |
 
 ### Image Upload — `/api/upload`
 
@@ -698,6 +698,15 @@ Once an email is in the suppression list it can never be imported or sent to aga
 - **XLSX:** read row by row (POI SAX streaming), so memory stays flat however many rows there are. Formula cells use their saved result.
 - **XLS:** legacy format, at most 65,536 rows. Formulas are evaluated.
 - **Columns:** `email`, `first_name` and `last_name` are required. Case and order don't matter, and extra columns are ignored.
+
+**Column mapping.** If the headers don't include those three, nothing is imported yet: the upload ends `failed` with `needsMapping: true`, and the status lists the file's `columns` with a `preview` of the first row's values. The file is kept (for up to a day) until it is mapped:
+
+```
+POST /api/uploads/{uploadId}/map
+{"mapping": {"E-mail": "email", "Given Name": "first_name", "Surname": "last_name", "Notes": "ignore"}}
+```
+
+Keys are the file's headers (any case) and values the fields; the other direction (`{"email": "E-mail", ...}`) works too. The import then runs with the mapping and the response has the real counts (`imported`, `skipped`, `duplicates`). A mapping naming a column that isn't in the file, or leaving a field unmapped, gets 400 and the upload can be mapped again; an upload that is already imported gets 409.
 
 **Per row**, each row is handled on its own, so one bad row never fails the file:
 
