@@ -140,7 +140,7 @@ public class AuthController {
      * @return a neutral confirmation message
      */
     @PostMapping("/forgot-password")
-    public Map<String, String> forgotPassword(@RequestBody ForgotPasswordRequest request) {
+    public Map<String, String> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
         authService.forgotPassword(request);
         return Map.of("message", "If this email exists, a reset link has been sent.");
     }

@@ -1,9 +1,11 @@
 package com.mailengine.mailengine.security;
 
+import com.mailengine.mailengine.entity.enums.Role;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -18,12 +20,16 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.util.Arrays;
 import java.util.List;
 
 @Configuration
 @EnableWebSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
+
+    private static final String[] ALL_ROLES =
+            Arrays.stream(Role.values()).map(Role::name).toArray(String[]::new);
 
     private final JwtAuthFilter jwtAuthFilter;
 
@@ -37,6 +43,9 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
+                        // First match wins, so the most specific rules come first.
+                        // Must be above the /api/auth/** permitAll: it needs a logged-in user.
+                        .requestMatchers("/api/auth/change-password").authenticated()
                         .requestMatchers(
                                 "/api/auth/**",
                                 "/track/**",
@@ -46,9 +55,14 @@ public class SecurityConfig {
                                 "/swagger-ui.html",
                                 "/error",
                                 "/actuator/health",
-                                "/ready",
-                                "/api/recipient-lists/template/**"   // <-- ADDED
+                                "/ready"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/recipient-lists/template/**").permitAll()
+                        // Role matrix: admin = everything; editor = all content, no user admin;
+                        // viewer = read-only.
+                        .requestMatchers("/api/users/**").hasRole(Role.admin.name())
+                        .requestMatchers(HttpMethod.GET, "/api/**").hasAnyRole(ALL_ROLES)
+                        .requestMatchers("/api/**").hasAnyRole(Role.admin.name(), Role.editor.name())
                         .anyRequest().authenticated()
                 )
                 .exceptionHandling(ex -> ex

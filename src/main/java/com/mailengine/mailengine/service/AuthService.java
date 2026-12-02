@@ -11,14 +11,15 @@ import com.mailengine.mailengine.repository.EmailVerificationTokenRepository;
 import com.mailengine.mailengine.repository.PasswordResetTokenRepository;
 import com.mailengine.mailengine.repository.UserRepository;
 import com.mailengine.mailengine.security.JwtService;
+import com.mailengine.mailengine.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -62,19 +63,22 @@ public class AuthService {
     }
 
     public AuthResponse login(LoginRequest request) {
-        User user = userRepository.findByEmail(request.getEmail())
+        User user = userRepository.findByEmailIgnoreCase(normalizeEmail(request.getEmail()))
                 .orElseThrow(() -> new UnauthorizedException("Invalid email or password"));
 
         if (user.isLocked()) {
             throw new UnauthorizedException("Account locked, try again later");
         }
 
-        if (!Boolean.TRUE.equals(user.getEmailVerified())) {
-            throw new UnauthorizedException("Please verify your email before logging in");
+        // A lock that has run out gives a fresh set of attempts; otherwise one typo
+        // after the lockout would immediately lock the account again.
+        if (user.getLockedUntil() != null) {
+            user.setLockedUntil(null);
+            user.setFailedLoginAttempts(0);
         }
 
         if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            int attempts = user.getFailedLoginAttempts() + 1;
+            int attempts = (user.getFailedLoginAttempts() == null ? 0 : user.getFailedLoginAttempts()) + 1;
             user.setFailedLoginAttempts(attempts);
             if (attempts >= MAX_FAILED_ATTEMPTS) {
                 user.setLockedUntil(Instant.now().plus(LOCKOUT_MINUTES, ChronoUnit.MINUTES));
@@ -83,34 +87,43 @@ public class AuthService {
             throw new UnauthorizedException("Invalid email or password");
         }
 
+        // Checked only after the password matches, so it can't be used to probe which
+        // addresses have accounts.
+        if (!Boolean.TRUE.equals(user.getEmailVerified())) {
+            throw new UnauthorizedException("Please verify your email before logging in");
+        }
+
         user.setFailedLoginAttempts(0);
         user.setLockedUntil(null);
         user.setLastLogin(Instant.now());
         userRepository.save(user);
 
         String token = jwtService.generateToken(user);
-        boolean mustChange = Boolean.TRUE.equals(user.getMustChangePwd());   // <-- ADDED
+        boolean mustChange = Boolean.TRUE.equals(user.getMustChangePwd());
 
         return new AuthResponse(
                 token,
                 new AuthResponse.UserDto(user.getId(), user.getName(), user.getEmail(), user.getRole()),
                 jwtService.getExpirationTime(),
-                mustChange   // <-- ADDED
+                mustChange
         );
     }
 
     public void changePassword(ChangePasswordRequest request) {
-        User user = getCurrentUser();
+        User user = SecurityUtils.currentUser();
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
             throw new BadRequestException("Current password is incorrect");
         }
+        if (passwordEncoder.matches(request.getNewPassword(), user.getPasswordHash())) {
+            throw new BadRequestException("New password must be different from the current password");
+        }
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
-        user.setMustChangePwd(false);   // <-- ALREADY CORRECT
+        user.setMustChangePwd(false);
         userRepository.save(user);
     }
 
     public void forgotPassword(ForgotPasswordRequest request) {
-        userRepository.findByEmail(request.getEmail()).ifPresent(user -> {
+        userRepository.findByEmailIgnoreCase(normalizeEmail(request.getEmail())).ifPresent(user -> {
             passwordResetTokenRepository.deleteByUserId(user.getId());
             String token = UUID.randomUUID().toString();
             passwordResetTokenRepository.save(
@@ -133,7 +146,7 @@ public class AuthService {
         passwordResetTokenRepository.save(prt);
     }
 
-    private User getCurrentUser() {
-        return (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+    private static String normalizeEmail(String email) {
+        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
     }
 }

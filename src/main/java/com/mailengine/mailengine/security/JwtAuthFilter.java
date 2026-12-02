@@ -14,6 +14,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
 
 import java.io.IOException;
 
@@ -21,6 +22,9 @@ import java.io.IOException;
 @Component
 @RequiredArgsConstructor
 public class JwtAuthFilter extends OncePerRequestFilter {
+
+    private static final String CHANGE_PASSWORD_PATH = "/api/auth/change-password";
+    private static final UrlPathHelper URL_PATH_HELPER = new UrlPathHelper();
 
     private final JwtService jwtService;
     private final UserRepository userRepository;
@@ -58,8 +62,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
             // Enforce mustChangePwd — only allow change-password endpoint
             if (Boolean.TRUE.equals(user.getMustChangePwd())) {
-                String path = request.getRequestURI();
-                if (!path.equals("/api/auth/change-password")) {
+                // Path within the application = URI minus context path, so the check holds
+                // regardless of the context path or the dispatcher servlet's mapping.
+                if (!CHANGE_PASSWORD_PATH.equals(URL_PATH_HELPER.getPathWithinApplication(request))) {
                     sendForbidden(response, "Password change required before continuing");
                     return;
                 }
