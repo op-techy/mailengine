@@ -391,6 +391,42 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(response.getContentAsString()).contains(r.getEmail(), "72.5", "high");
     }
 
+    @Test
+    void openedCampaignShowsInTheTimelineAtTheRightHour() throws Exception {
+        long id = sentCampaign(1);
+        drainQueue();
+        String pixel = jdbc.queryForObject("select pixel_token from email_queue where campaign_id = ?", String.class, id);
+        Instant before = Instant.now();
+
+        assertThat(mvc.perform(get("/track/open/{token}", pixel)).andReturn().getResponse().getStatus()).isEqualTo(200);
+        var response = mvc.perform(get("/api/analytics/campaigns/{id}/timeline", id).with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        var points = objectMapper.readTree(response.getContentAsString());
+        assertThat(points).hasSize(1);
+        assertThat(points.get(0).get("opens").asInt()).isEqualTo(1);
+        // The JVM runs in Africa/Lagos here: reading the UTC column in local time would shift the hour by one
+        Instant hour = Instant.parse(points.get(0).get("period").asText());
+        assertThat(hour).isIn(before.truncatedTo(ChronoUnit.HOURS), Instant.now().truncatedTo(ChronoUnit.HOURS));
+    }
+
+    @Test
+    void engagementScoresRefreshCountsRecentOpens() throws Exception {
+        long id = sentCampaign(1);
+        drainQueue();
+        String pixel = jdbc.queryForObject("select pixel_token from email_queue where campaign_id = ?", String.class, id);
+        long recipientId = jdbc.queryForObject("select recipient_id from email_queue where campaign_id = ?", Long.class, id);
+        mvc.perform(get("/track/open/{token}", pixel));
+
+        var response = mvc.perform(post("/api/analytics/engagement-scores/refresh").with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(jdbc.queryForMap("select campaigns_sent, campaigns_opened from engagement_scores where recipient_id = ?",
+                recipientId)).containsEntry("campaigns_sent", 1).containsEntry("campaigns_opened", 1);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private static final AtomicInteger SEQ = new AtomicInteger();

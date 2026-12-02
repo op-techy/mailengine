@@ -121,14 +121,29 @@ public class AnalyticsService {
                 .getResultList();
 
         return tuples.stream()
-                .map(t -> TimelineDataPoint.builder()
-                        .timestamp(t.get("hour_bucket", Instant.class))
-                        .period(t.get("hour_bucket", Instant.class).toString())
+                .map(t -> {
+                    Instant hour = utcInstant(t.get("hour_bucket"));
+                    return TimelineDataPoint.builder()
+                        .timestamp(hour)
+                        .period(hour.toString())
                         .opens(t.get("opens", Long.class).intValue())
                         .clicks(t.get("clicks", Long.class).intValue())
                         .unsubscribes(t.get("unsubs", Long.class).intValue())
-                        .build())
+                        .build();
+                })
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * tracking_events.created_at is a TIMESTAMP column holding UTC wall-clock time (Hibernate writes instants
+     * that way), so a value read back from a native query is read as UTC, not in the JVM's time zone.
+     */
+    private static Instant utcInstant(Object value) {
+        if (value instanceof java.sql.Timestamp ts) return ts.toLocalDateTime().toInstant(java.time.ZoneOffset.UTC);
+        if (value instanceof java.time.LocalDateTime ldt) return ldt.toInstant(java.time.ZoneOffset.UTC);
+        if (value instanceof java.time.OffsetDateTime odt) return odt.toInstant();
+        if (value instanceof Instant i) return i;
+        throw new IllegalStateException("Unexpected timestamp type: " + (value == null ? "null" : value.getClass()));
     }
 
     // ─────────────────────────────────────────────────────────────────────────────

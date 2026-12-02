@@ -25,21 +25,21 @@ public interface EngagementScoreRepository extends JpaRepository<EngagementScore
             LEFT JOIN (
                 SELECT eq.recipient_id, COUNT(DISTINCT eq.campaign_id) AS sent
                 FROM email_queue eq
-                WHERE eq.created_at > :nowUtc - INTERVAL '90 days'
+                WHERE eq.created_at > CAST(:nowUtc AS timestamp) - INTERVAL '90 days'
                 GROUP BY eq.recipient_id
             ) sent_counts ON sent_counts.recipient_id = r.id
             LEFT JOIN (
                 SELECT te.recipient_id, COUNT(DISTINCT te.campaign_id) AS opened
                 FROM tracking_events te
                 WHERE te.event_type = 'open'
-                  AND te.created_at > :nowUtc - INTERVAL '90 days'
+                  AND te.created_at > CAST(:nowUtc AS timestamp) - INTERVAL '90 days'
                 GROUP BY te.recipient_id
             ) open_counts ON open_counts.recipient_id = r.id
             LEFT JOIN (
                 SELECT te.recipient_id, COUNT(DISTINCT te.campaign_id) AS clicked
                 FROM tracking_events te
                 WHERE te.event_type = 'click'
-                  AND te.created_at > :nowUtc - INTERVAL '90 days'
+                  AND te.created_at > CAST(:nowUtc AS timestamp) - INTERVAL '90 days'
                 GROUP BY te.recipient_id
             ) click_counts ON click_counts.recipient_id = r.id
             LEFT JOIN (

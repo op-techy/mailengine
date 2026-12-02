@@ -176,6 +176,19 @@ class SecurityWebTest {
     }
 
     @Test
+    void corsPreflightIsAnsweredWithoutCredentials() throws Exception {
+        var response = mvc.perform(request(HttpMethod.OPTIONS, "/api/campaigns")
+                        .header("Origin", "https://frontend.example.com")
+                        .header("Access-Control-Request-Method", "POST")
+                        .header("Access-Control-Request-Headers", "Authorization, Content-Type"))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getHeader("Access-Control-Allow-Origin")).isEqualTo("*");
+        assertThat(response.getHeader("Access-Control-Allow-Credentials")).isNull();
+    }
+
+    @Test
     void sesWebhookIsReachableWithoutJwtButRejectsUnsignedMessages() throws Exception {
         // snsMessageVerifier is a mock -> verifySignature(..) returns false
         MvcResult result = mvc.perform(request(HttpMethod.POST, "/webhooks/ses")

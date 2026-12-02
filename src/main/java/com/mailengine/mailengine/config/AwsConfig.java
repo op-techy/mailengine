@@ -4,6 +4,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -55,8 +57,7 @@ public class AwsConfig {
         return S3Client.builder()
                 .region(Region.of(region))
                 // StaticCredentialsProvider uses the explicit key/secret from .env
-                .credentialsProvider(StaticCredentialsProvider.create(
-                        AwsBasicCredentials.create(accessKeyId, secretAccessKey)))
+                .credentialsProvider(credentials())
                 .build();
     }
 
@@ -72,8 +73,19 @@ public class AwsConfig {
     public SesClient sesClient() {
         return SesClient.builder()
                 .region(Region.of(region))
-                .credentialsProvider(StaticCredentialsProvider.create(
-                        AwsBasicCredentials.create(accessKeyId, secretAccessKey)))
+                .credentialsProvider(credentials())
                 .build();
+    }
+
+    /**
+     * The explicit key pair when both are set; otherwise the SDK's default chain (AWS_* env vars, profile,
+     * IAM role). The chain is only consulted on the first AWS call, so the app starts without AWS access
+     * (e.g. with {@code SPRING_PROFILES_ACTIVE=mock-email}).
+     */
+    private AwsCredentialsProvider credentials() {
+        if (accessKeyId == null || accessKeyId.isBlank() || secretAccessKey == null || secretAccessKey.isBlank()) {
+            return DefaultCredentialsProvider.builder().build();
+        }
+        return StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKeyId, secretAccessKey));
     }
 }
