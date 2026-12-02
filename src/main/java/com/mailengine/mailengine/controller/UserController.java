@@ -2,7 +2,6 @@ package com.mailengine.mailengine.controller;
 
 import com.mailengine.mailengine.dto.request.InviteUserRequest;
 import com.mailengine.mailengine.dto.request.UpdateRoleRequest;
-import com.mailengine.mailengine.dto.response.MessageResponse;
 import com.mailengine.mailengine.dto.response.UserResponse;
 import com.mailengine.mailengine.service.UserService;
 import jakarta.validation.Valid;

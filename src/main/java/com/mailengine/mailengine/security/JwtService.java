@@ -92,14 +92,17 @@ public class JwtService {
      *         {@code false} otherwise
      */
     public boolean isTokenValid(String token) {
+        if (token == null || token.isBlank()) {
+            return false;
+        }
         try {
             Jwts.parser()
                     .verifyWith(getSigningKey())
                     .build()
                     .parseSignedClaims(token);
             return true;
-        } catch (JwtException e) {
-            // Covers expired, malformed, tampered, or wrongly-signed tokens
+        } catch (JwtException | IllegalArgumentException e) {
+            // Covers expired, malformed, tampered, unsigned or wrongly-signed tokens
             return false;
         }
     }

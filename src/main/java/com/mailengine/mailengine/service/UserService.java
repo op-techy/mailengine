@@ -9,13 +9,15 @@ import com.mailengine.mailengine.exception.BadRequestException;
 import com.mailengine.mailengine.exception.ConflictException;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.UserRepository;
+import com.mailengine.mailengine.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -38,11 +40,9 @@ public class UserService {
     }
 
     public UserResponse inviteUser(InviteUserRequest request) {
-        User current = getCurrentUser();
-        if (current.getRole() != Role.admin) {
-            throw new BadRequestException("Only admins can invite users");
-        }
-        if (userRepository.existsByEmail(request.getEmail())) {
+        User current = requireAdmin("Only admins can invite users");
+        String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
+        if (userRepository.existsByEmailIgnoreCase(email)) {
             throw new ConflictException("A user with this email already exists");
         }
 
@@ -50,7 +50,7 @@ public class UserService {
 
         User invited = new User();
         invited.setName(request.getName());
-        invited.setEmail(request.getEmail());
+        invited.setEmail(email);
         invited.setPasswordHash(passwordEncoder.encode(tempPassword));
         invited.setRole(request.getRole());
         invited.setInvitedBy(current);
@@ -58,15 +58,12 @@ public class UserService {
         invited.setMustChangePwd(true);
         userRepository.save(invited);
 
-        emailService.sendInvitationEmail(request.getEmail(), tempPassword, current.getName());
+        emailService.sendInvitationEmail(email, tempPassword, current.getName());
         return toResponse(invited);
     }
 
     public UserResponse updateRole(Long id, UpdateRoleRequest request) {
-        User current = getCurrentUser();
-        if (current.getRole() != Role.admin) {
-            throw new BadRequestException("Only admins can change roles");
-        }
+        User current = requireAdmin("Only admins can change roles");
         if (current.getId().equals(id)) {
             throw new BadRequestException("You cannot change your own role");
         }
@@ -76,21 +73,17 @@ public class UserService {
     }
 
     public void deleteUser(Long id) {
-        User current = getCurrentUser();
-        if (current.getRole() != Role.admin) {
-            throw new BadRequestException("Only admins can delete users");
-        }
+        User current = requireAdmin("Only admins can delete users");
         if (current.getId().equals(id)) {
             throw new BadRequestException("You cannot delete your own account");
         }
-        userRepository.delete(findOrThrow(id));
+        User target = findOrThrow(id);
+        userRepository.clearInvitedBy(target.getId());
+        userRepository.delete(target);
     }
 
     public void adminResetPassword(Long id) {
-        User current = getCurrentUser();
-        if (current.getRole() != Role.admin) {
-            throw new BadRequestException("Only admins can reset user passwords");
-        }
+        User current = requireAdmin("Only admins can reset user passwords");
         User target = findOrThrow(id);
         String tempPassword = "Tmp-" + UUID.randomUUID().toString().substring(0, 8);
         target.setPasswordHash(passwordEncoder.encode(tempPassword));
@@ -99,8 +92,16 @@ public class UserService {
         emailService.sendAdminPasswordResetEmail(target.getEmail(), tempPassword);
     }
 
-    private User getCurrentUser() {
-        return (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+    /**
+     * Second line of defence behind SecurityConfig's /api/users/** rule, so these
+     * operations stay admin-only even if they are called from somewhere else.
+     */
+    private User requireAdmin(String message) {
+        User current = SecurityUtils.currentUser();
+        if (current.getRole() != Role.admin) {
+            throw new AccessDeniedException(message);
+        }
+        return current;
     }
 
     private User findOrThrow(Long id) {
