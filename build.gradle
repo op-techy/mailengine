@@ -105,6 +105,12 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// spring-dotenv loads the local .env into tests too; its SPRING_PROFILES_ACTIVE (e.g. mock-email) would swap
+// the email sender the tests mock. Tests that need a profile set it with @ActiveProfiles.
+tasks.withType(Test).configureEach {
+    systemProperty 'spring.profiles.active', ''
+}
+
 tasks.named('test') {
     useJUnitPlatform {
         excludeTags 'scale', 'integration'   // need Docker: run with ./gradlew scaleTest / integrationTest

@@ -321,6 +321,7 @@ src/main/resources/db/migration/
   V20__add_message_id_to_email_queue.sql
   V21__seed_admin.sql          ← seeds the default admin account
   V22__remove_multitenancy.sql ← dropped multi-tenant account_id columns
+  V23__fix_seed_admin_password.sql ← makes the seeded admin's password really ChangeMe123!
 ```
 
 ### Adding a migration
@@ -394,7 +395,7 @@ Integration tests are tagged `integration`, and scale tests are tagged `scale`. 
 Scale tests They start `postgres:16-alpine` with Testcontainers, upload generated CSV/XLSX files through the real endpoint, and print each measurement as a `SCALE |` line. The same lines are appended to `build/scale-results.txt`.
 
 Notes:
-- `MailengineApplicationTests.contextLoads` needs a full `.env` (database, mail, AWS) and fails without one.
+- `MailengineApplicationTests.contextLoads` starts the whole app against PostgreSQL in Docker, so it runs with `./gradlew integrationTest` and doesn't need a local `.env`.
 - `scaleTest` turns off Testcontainers' Ryuk cleanup container, because some Docker Desktop setups can't pull it. The tests stop their own container when the JVM exits.
 
 Where things live:
