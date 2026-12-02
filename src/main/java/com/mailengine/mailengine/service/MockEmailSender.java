@@ -2,6 +2,7 @@ package com.mailengine.mailengine.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 
 import java.util.UUID;
@@ -17,11 +18,13 @@ import java.util.UUID;
  * tracking) without needing real AWS credentials or a real inbox.
  *
  * <p>When this profile is active, {@code CompositeEmailSender} is NOT used —
- * Spring injects this bean directly instead because {@code @Profile("mock-email")}
+ * Spring injects this bean directly instead because {@code @Primary
+@Profile("mock-email")}
  * excludes the SES and SMTP senders from the context.
  */
 @Slf4j
 @Service
+@Primary
 @Profile("mock-email")
 public class MockEmailSender implements EmailSender {
 

@@ -4,11 +4,13 @@ import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
 @Primary
+@Profile("!mock-email")   // in mock-email, MockEmailSender is the primary sender instead
 @RequiredArgsConstructor
 public class CompositeEmailSender implements EmailSender {
 

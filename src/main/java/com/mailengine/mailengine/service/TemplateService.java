@@ -4,6 +4,7 @@ import com.mailengine.mailengine.dto.request.CreateTemplateRequest;
 import com.mailengine.mailengine.dto.response.TemplateResponse;
 import com.mailengine.mailengine.entity.Template;
 import com.mailengine.mailengine.entity.User;
+import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.TemplateRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -85,7 +86,7 @@ public class TemplateService {
 
     private Template findOrThrow(Long id) {
         return templateRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Template not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Template not found"));
     }
 
     private User getCurrentUser() {

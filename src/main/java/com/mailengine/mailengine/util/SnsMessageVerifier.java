@@ -6,85 +6,121 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.InputStream;
-import java.net.URL;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.security.Signature;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
- * Utility class for verifying AWS SNS message signatures.
- * Ensures webhook requests genuinely originate from AWS.
+ * Checks that a message posted to /webhooks/ses really comes from AWS SNS, following AWS's verification steps.
+ *
+ * <ol>
+ *   <li>The signing certificate must be served over https by SNS itself ({@code sns.<region>.amazonaws.com}).
+ *       Otherwise anyone could sign a forged bounce with their own key and point {@code SigningCertURL} at
+ *       their own certificate.</li>
+ *   <li>The "string to sign" is rebuilt from exactly the fields AWS signs for that message type.</li>
+ *   <li>The signature is checked with SHA1withRSA ({@code SignatureVersion} 1, the SNS default) or
+ *       SHA256withRSA (version 2).</li>
+ * </ol>
  */
 @Slf4j
 @Component
 public class SnsMessageVerifier {
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private static final Pattern SNS_HOST = Pattern.compile("^sns\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?$");
 
-    /**
-     * Verifies the signature of an SNS message.
-     *
-     * @param messageJson the raw JSON payload from SNS
-     * @return true if the signature is valid, false otherwise
-     */
+    private static final List<String> NOTIFICATION_FIELDS =
+            List.of("Message", "MessageId", "Subject", "Timestamp", "TopicArn", "Type");
+    private static final List<String> SUBSCRIPTION_FIELDS =
+            List.of("Message", "MessageId", "SubscribeURL", "Timestamp", "Token", "TopicArn", "Type");
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final Function<URI, X509Certificate> certificateLoader;
+    /** SNS reuses a handful of certificates; caching avoids a download per webhook. */
+    private final ConcurrentHashMap<URI, X509Certificate> certificates = new ConcurrentHashMap<>();
+
+    public SnsMessageVerifier() {
+        this(SnsMessageVerifier::download);
+    }
+
+    /** For tests: supply certificates without network access. */
+    SnsMessageVerifier(Function<URI, X509Certificate> certificateLoader) {
+        this.certificateLoader = certificateLoader;
+    }
+
     public boolean verifySignature(String messageJson) {
         try {
             JsonNode root = objectMapper.readTree(messageJson);
             String type = root.path("Type").asText();
+            List<String> signedFields = switch (type) {
+                case "Notification" -> NOTIFICATION_FIELDS;
+                case "SubscriptionConfirmation", "UnsubscribeConfirmation" -> SUBSCRIPTION_FIELDS;
+                default -> null;
+            };
+            if (signedFields == null) return false;
 
-            if (!"Notification".equals(type) && !"SubscriptionConfirmation".equals(type)) {
+            String algorithm = switch (root.path("SignatureVersion").asText("1")) {
+                case "1" -> "SHA1withRSA";
+                case "2" -> "SHA256withRSA";
+                default -> null;
+            };
+            if (algorithm == null) return false;
+
+            URI certUrl = trustedCertificateUrl(root.path("SigningCertURL").asText());
+            if (certUrl == null) {
+                log.warn("Rejected SNS message: untrusted SigningCertURL {}", root.path("SigningCertURL").asText());
                 return false;
             }
+            X509Certificate certificate = certificates.computeIfAbsent(certUrl, certificateLoader);
 
-            String signingCertUrl = root.path("SigningCertURL").asText();
-            String signature = root.path("Signature").asText();
-
-            X509Certificate certificate = loadCertificate(signingCertUrl);
-            String stringToSign = buildStringToSign(root);
-
-            Signature sig = Signature.getInstance("SHA256withRSA");
-            sig.initVerify(certificate.getPublicKey());
-            sig.update(stringToSign.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            byte[] signatureBytes = Base64.getDecoder().decode(signature);
-
-            return sig.verify(signatureBytes);
+            Signature signature = Signature.getInstance(algorithm);
+            signature.initVerify(certificate.getPublicKey());
+            signature.update(stringToSign(root, signedFields).getBytes(StandardCharsets.UTF_8));
+            return signature.verify(Base64.getDecoder().decode(root.path("Signature").asText()));
         } catch (Exception e) {
-            log.error("SNS signature verification failed", e);
+            log.warn("SNS signature verification failed: {}", e.getMessage());
             return false;
         }
     }
 
-    private X509Certificate loadCertificate(String url) throws Exception {
-        try (InputStream in = new URL(url).openStream()) {
-            CertificateFactory cf = CertificateFactory.getInstance("X.509");
-            return (X509Certificate) cf.generateCertificate(in);
+    /** Returns the URL if it is an https .pem served by an SNS endpoint, otherwise {@code null}. */
+    static URI trustedCertificateUrl(String url) {
+        if (url == null || url.isBlank()) return null;
+        try {
+            URI uri = URI.create(url);
+            boolean trusted = "https".equals(uri.getScheme())
+                    && uri.getHost() != null && SNS_HOST.matcher(uri.getHost()).matches()
+                    && uri.getPort() == -1
+                    && uri.getRawUserInfo() == null
+                    && uri.getPath() != null && uri.getPath().endsWith(".pem");
+            return trusted ? uri : null;
+        } catch (IllegalArgumentException e) {
+            return null;
         }
     }
 
-    private String buildStringToSign(JsonNode root) {
-        Map<String, String> signableFields = new HashMap<>();
-        signableFields.put("Message", root.path("Message").asText());
-        signableFields.put("MessageId", root.path("MessageId").asText());
-        if (root.has("Subject") && !root.path("Subject").isNull()) {
-            signableFields.put("Subject", root.path("Subject").asText());
-        }
-        signableFields.put("SubscribeURL", root.path("SubscribeURL").asText());
-        signableFields.put("Timestamp", root.path("Timestamp").asText());
-        signableFields.put("Token", root.path("Token").asText());
-        signableFields.put("TopicArn", root.path("TopicArn").asText());
-        signableFields.put("Type", root.path("Type").asText());
-
+    /** "Key\nValue\n" for each signed field present, in AWS's (alphabetical) order. */
+    static String stringToSign(JsonNode root, List<String> fields) {
         StringBuilder sb = new StringBuilder();
-        signableFields.entrySet().stream()
-                .sorted(Map.Entry.comparingByKey())
-                .forEach(entry -> {
-                    if (entry.getValue() != null && !entry.getValue().isEmpty()) {
-                        sb.append(entry.getKey()).append("\n").append(entry.getValue()).append("\n");
-                    }
-                });
+        for (String field : fields) {
+            JsonNode value = root.get(field);
+            if (value == null || value.isNull()) continue;   // e.g. Subject is optional
+            sb.append(field).append('\n').append(value.asText()).append('\n');
+        }
         return sb.toString();
+    }
+
+    private static X509Certificate download(URI url) {
+        try (InputStream in = url.toURL().openStream()) {
+            return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(in);
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not load SNS certificate " + url, e);
+        }
     }
 }

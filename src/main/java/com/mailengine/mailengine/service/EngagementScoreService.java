@@ -1,5 +1,6 @@
 package com.mailengine.mailengine.service;
 
+import com.mailengine.mailengine.dto.response.analytics.EngagementScoreResponse;
 import com.mailengine.mailengine.entity.EngagementScore;
 import com.mailengine.mailengine.repository.EngagementScoreRepository;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +26,8 @@ public class EngagementScoreService {
     @Transactional
     public void updateAllScores() {
         log.info("Starting nightly engagement score update");
-        engagementScoreRepository.refreshEngagementCounts();
+        // UTC, like every timestamp Hibernate writes (see EmailQueueRepository)
+        engagementScoreRepository.refreshEngagementCounts(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
 
         List<EngagementScore> allScores = engagementScoreRepository.findAll();
         for (EngagementScore score : allScores) {
@@ -35,8 +37,18 @@ public class EngagementScoreService {
         log.info("Engagement scores updated for {} recipients", allScores.size());
     }
 
-    public List<EngagementScore> getScores() {
-        return engagementScoreRepository.findAll();
+    /**
+     * Scores as DTOs. Returning the entities made Jackson walk into the lazy {@code recipient} proxy after the
+     * database session had closed, which failed with a 500.
+     */
+    @Transactional(readOnly = true)
+    public List<EngagementScoreResponse> getScores() {
+        return engagementScoreRepository.findAll().stream()
+                .map(s -> new EngagementScoreResponse(
+                        s.getId(), s.getRecipient().getEmail(), s.getScore(), s.getCategory(),
+                        s.getLastOpenAt(), s.getLastClickAt(), s.getCampaignsSent(), s.getCampaignsOpened(),
+                        s.getCampaignsClicked(), s.getUpdatedAt()))
+                .toList();
     }
 
     private void calculateAndSetScore(EngagementScore score) {
