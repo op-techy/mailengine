@@ -47,7 +47,7 @@ class ColumnMappingIntegrationTest extends PostgresIntegrationSupport {
         assertThat(status.get("status").asText()).isEqualTo("failed");
         assertThat(status.get("needsMapping").asBoolean()).isTrue();
         assertThat(status.get("columns")).extracting(JsonNode::asText)
-                .containsExactlyInAnyOrder("e-mail", "given name", "surname", "notes");
+                .as("in file order").containsExactly("e-mail", "given name", "surname", "notes");
         assertThat(status.get("preview").get(0).get("e-mail").asText())
                 .as("the mapping screen shows a sample value per column").isEqualTo("map1@example.test");
         assertThat(members()).isZero();

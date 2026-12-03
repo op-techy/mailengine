@@ -4,7 +4,9 @@ import com.mailengine.mailengine.dto.request.CreateRecipientListRequest;
 import com.mailengine.mailengine.dto.response.RecipientListResponse;
 import com.mailengine.mailengine.entity.Recipient;
 import com.mailengine.mailengine.entity.RecipientList;
+import com.mailengine.mailengine.exception.ConflictException;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
+import com.mailengine.mailengine.repository.CampaignRecipientListRepository;
 import com.mailengine.mailengine.repository.RecipientListRepository;
 import com.mailengine.mailengine.repository.RecipientRepository;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,7 @@ import java.util.List;
 public class RecipientListService {
 
     private final RecipientListRepository recipientListRepository;
+    private final CampaignRecipientListRepository campaignRecipientListRepository;
     private final RecipientRepository recipientRepository;
 
     @Transactional(readOnly = true)
@@ -52,7 +55,14 @@ public class RecipientListService {
     }
 
     public void deleteList(Long id) {
-        recipientListRepository.delete(findOrThrow(id));
+        RecipientList list = findOrThrow(id);
+        long campaigns = campaignRecipientListRepository.countCampaignsUsing(id);
+        if (campaigns > 0) {
+            throw new ConflictException(String.format(
+                    "This list is used by %d campaign%s. Delete those campaigns or remove the list from them first.",
+                    campaigns, campaigns == 1 ? "" : "s"));
+        }
+        recipientListRepository.delete(list);
     }
 
     @Transactional(readOnly = true)

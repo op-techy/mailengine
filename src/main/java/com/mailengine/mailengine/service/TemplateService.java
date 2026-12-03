@@ -5,7 +5,9 @@ import com.mailengine.mailengine.dto.response.TemplateResponse;
 import com.mailengine.mailengine.entity.Template;
 import com.mailengine.mailengine.entity.User;
 import com.mailengine.mailengine.exception.BadRequestException;
+import com.mailengine.mailengine.exception.ConflictException;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
+import com.mailengine.mailengine.repository.CampaignRepository;
 import com.mailengine.mailengine.repository.TemplateRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +29,7 @@ import java.util.Map;
 public class TemplateService {
 
     private final TemplateRepository templateRepository;
+    private final CampaignRepository campaignRepository;
     private final S3Service s3Service;
 
     public String uploadImage(MultipartFile file) {
@@ -94,7 +97,14 @@ public class TemplateService {
     }
 
     public void deleteTemplate(Long id) {
-        templateRepository.delete(findOrThrow(id));
+        Template template = findOrThrow(id);
+        long campaigns = campaignRepository.countByTemplateId(id);
+        if (campaigns > 0) {
+            throw new ConflictException(String.format(
+                    "This template is used by %d campaign%s. Delete those campaigns or give them another template first.",
+                    campaigns, campaigns == 1 ? "" : "s"));
+        }
+        templateRepository.delete(template);
     }
 
     private Template findOrThrow(Long id) {
