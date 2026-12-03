@@ -1,1 +1,0 @@
-ALTER TABLE email_queue ADD COLUMN message_id VARCHAR(255);
