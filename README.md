@@ -64,10 +64,10 @@ MailEngine lets you:
 | User-Agent parsing | Yauaa 7.28 |
 | CSV parsing | OpenCSV 5.9 |
 | Excel parsing | Apache POI 5.5 |
-| Rate limiting | Bucket4j 8.10 |
-| Caching | Caffeine (Spring Cache) |
 | API docs | SpringDoc / Swagger UI |
 | Testing | JUnit 6, Mockito, AssertJ, Spring Security Test, Testcontainers (PostgreSQL) |
+| Container | Docker (multi-stage build, runs as a non-root user) |
+| CI | GitHub Actions: all test suites and the Docker build on every pull request and push to `main` |
 
 ---
 
@@ -102,7 +102,11 @@ MailEngine lets you:
       └──────────────────┘  └──────────────────┘  └────────────────┘
 
 Background:
-  EmailSenderWorker  ──► polls email_queue every 3 s (SELECT … FOR UPDATE SKIP LOCKED)
+  EmailSenderWorker            ──► polls email_queue every 3 s (SELECT … FOR UPDATE SKIP LOCKED)
+  ScheduledCampaignDispatcher  ──► starts scheduled campaigns that are due (checks every 60 s)
+  EngagementScoreService       ──► recalculates engagement scores nightly at 02:00
+  PendingUploadCleanup         ──► hourly, deletes upload files nobody mapped within a day
+  Import pool                  ──► CSV / XLSX / XLS imports (see File Import)
 
 Inbound webhooks:
   AWS SNS  ──►  POST /webhooks/ses  ──►  SesWebhookController
@@ -119,7 +123,7 @@ Public tracking (no auth):
 
 ```
 src/main/java/com/mailengine/mailengine/
-├── config/           # Spring beans: AwsConfig, SecurityConfig (incl. CORS), MailConfig, OpenApiConfig
+├── config/           # Spring beans: AwsConfig, MailConfig, OpenApiConfig, ImportExecutorConfig, JPA auditing
 ├── controller/       # REST controllers (one file per resource)
 ├── dto/
 │   ├── request/      # Inbound JSON bodies
@@ -127,15 +131,19 @@ src/main/java/com/mailengine/mailengine/
 ├── entity/           # JPA entity classes (mapped to DB tables)
 ├── exception/        # Custom exceptions + GlobalExceptionHandler
 ├── repository/       # Spring Data JPA interfaces
-├── security/         # JwtService, JwtAuthFilter
-├── service/          # Business logic (one class per concern)
-│   ├── email/        # EmailSender interface + Resend / SES / SMTP / Mock / Composite impls
-└── worker/           # EmailSenderWorker (scheduled background task)
+├── security/         # SecurityConfig (roles, CORS), JwtService, JwtAuthFilter, SecurityUtils, TokenHashing
+├── service/          # Business logic, including the EmailSender implementations
+│                     #   (Resend / SES / SMTP / Mock, combined by CompositeEmailSender)
+├── util/             # SnsMessageVerifier (checks AWS SNS webhook signatures)
+└── worker/           # EmailSenderWorker, EmailQueueStore, ScheduledCampaignDispatcher
 
 src/main/resources/
 ├── application.yaml          # All config (reads from environment variables)
 ├── db/migration/             # Flyway SQL migrations (V1 is the full schema)
 └── templates/                # CSV / XLSX import templates served at /template/csv and /template/xlsx
+
+Dockerfile                    # Multi-stage image build (see Running the App)
+.github/workflows/ci.yml      # CI: test suites + Docker build
 ```
 
 ---
@@ -149,6 +157,7 @@ Install these before running the project locally:
 | Java JDK | 21 | `java -version` to check |
 | Gradle | 8 (wrapper included) | Use `./gradlew` — no global install needed |
 | PostgreSQL | 14+ | Must have a running instance |
+| Docker | any recent | Needed for the integration and scale tests (Testcontainers) and to run the app as a container |
 | Git | any | — |
 
 **Optional but recommended for full functionality:**
@@ -178,11 +187,12 @@ psql -U postgres
 ```
 
 ```sql
-CREATE DATABASE mailengine;
 CREATE USER mailengine_user WITH PASSWORD 'your-password';
-GRANT ALL PRIVILEGES ON DATABASE mailengine TO mailengine_user;
+CREATE DATABASE mailengine OWNER mailengine_user;
 \q
 ```
+
+Making the user the database's owner lets Flyway create tables. (`GRANT ALL PRIVILEGES ON DATABASE` alone isn't enough on PostgreSQL 15+, where ordinary users can no longer create tables in the `public` schema.)
 
 ### 3. Set up environment variables
 
@@ -331,8 +341,15 @@ Flyway applies it automatically on the next startup. **Never modify an already-a
 | `suppression_list` | Emails that must never be sent to again (bounces, complaints, unsubscribes) |
 | `campaign_jobs` | Tracks the progress of an in-flight send (sentCount, failedCount, status) |
 | `engagement_scores` | Per-recipient RFM engagement score, refreshed nightly |
-| `file_uploads` | Tracks async CSV/XLSX import jobs |
+| `file_uploads` | Tracks async CSV/XLSX/XLS import jobs; deleted with their list |
+| `pending_upload_files` | The file of an upload waiting for a column mapping (deleted once imported, or after a day) |
 | `templates` | HTML email templates with optional JSON visual-editor state |
+| `recipient_list_members` | Which recipients are in which list |
+| `campaign_recipient_lists` | Which lists a campaign sends to |
+| `read_duration_events` | Read-time checkpoints for opened emails |
+| `password_reset_tokens`, `email_verification_tokens` | One-time tokens, stored as SHA-256 hashes (the token itself is only in the email) |
+
+Deleting a user keeps the templates and campaigns they created (`created_by` becomes empty). A template or list that a campaign uses can't be deleted: the API answers 409 and says how many campaigns use it.
 
 ---
 
@@ -353,13 +370,24 @@ Spring DevTools is on the classpath — the app will restart automatically when 
 java -jar build/libs/mailengine-0.0.1-SNAPSHOT.jar
 ```
 
-See [Testing](#testing).
+### Docker
+
+The `Dockerfile` builds the app with JDK 21 and runs it on a JRE 21 image as a non-root user. Gradle downloads are kept in a BuildKit cache, so rebuilds are quick.
+
+```bash
+docker build -t mailengine .
+docker run -d --name mailengine -p 8080:8080 --env-file .env --stop-timeout 35 mailengine
+```
+
+In the env file, `DB_HOST` must be reachable from inside the container: use `host.docker.internal` for a database on your machine (Docker Desktop), or the database container's name when both are on the same Docker network. `--stop-timeout 35` gives running imports time to finish on shutdown (see [Deployment](#deployment)).
+
+See [Testing](#testing) for the test suites.
 
 ---
 
 ## Testing
 
-Tests use **JUnit 6, Mockito and AssertJ**. There are two suites:
+Tests use **JUnit 6, Mockito and AssertJ**. There are three suites:
 
 | Command | What runs | Needs |
 |---|---|---|
@@ -376,10 +404,11 @@ Tests use **JUnit 6, Mockito and AssertJ**. There are two suites:
 
 Integration tests are tagged `integration`, and scale tests are tagged `scale`. Both are excluded from `./gradlew test`. Integration tests run with the JVM in a non-UTC time zone (`Africa/Lagos`) on purpose, to catch code that mixes UTC timestamps with the database's local `NOW()`.
 
-Scale tests They start `postgres:16-alpine` with Testcontainers, upload generated CSV/XLSX files through the real endpoint, and print each measurement as a `SCALE |` line. The same lines are appended to `build/scale-results.txt`.
+Scale tests start `postgres:16-alpine` with Testcontainers, upload generated CSV/XLSX files through the real endpoint, and print each measurement as a `SCALE |` line. The same lines are appended to `build/scale-results.txt`.
 
 Notes:
 - `MailengineApplicationTests.contextLoads` starts the whole app against PostgreSQL in Docker, so it runs with `./gradlew integrationTest` and doesn't need a local `.env`.
+- CI (`.github/workflows/ci.yml`) runs all three suites and builds the Docker image on every pull request and every push to `main`.
 - `scaleTest` turns off Testcontainers' Ryuk cleanup container, because some Docker Desktop setups can't pull it. The tests stop their own container when the JVM exits.
 
 Where things live:
@@ -391,7 +420,7 @@ Where things live:
 | `service/AuthServiceTest`, `service/UserServiceTest` | Login and lockout, password flows, admin-only user management |
 | `service/FileUploadServiceTest` | Import edge cases: headers and BOM, invalid rows, duplicates, Excel, failure paths |
 | `importscale/*` | Throughput, memory, bounded import pool, email isolation, restart recovery |
-| `integration/*` | Campaign pipeline end to end on PostgreSQL; the `mock-email` profile starts |
+| `integration/*` | Campaign pipeline end to end on PostgreSQL, column mapping, user/template/list deletion rules, upload and test-send validation; the `mock-email` profile starts |
 | `worker/*`, `service/SesEventServiceTest`, `util/SnsMessageVerifierTest` | Worker decisions, scheduled sends, bounce/complaint handling, SNS signature checks |
 
 ---
@@ -404,7 +433,9 @@ To develop without real email infrastructure, set:
 SPRING_PROFILES_ACTIVE=mock-email
 ```
 
-This activates `MockEmailSender`, which logs every outbound email to the console (to address, subject, first 200 characters of HTML body) and returns a synthetic `mock-{UUID}` message ID. No external service is called.
+This activates `MockEmailSender`, which logs every outbound email to the console instead of sending it: recipient, sender, subject, the email's readable text (tags stripped, up to 1,000 characters) and its links. That is enough to use invitations and password resets locally: the invite's temporary password and the reset link are right there in the log. It returns a synthetic `mock-{UUID}` message ID. No external service is called.
+
+Never use this profile where real people get emails: their temporary passwords and reset links end up in the log.
 
 All other functionality (queueing, tracking, analytics) works identically in this mode.
 
@@ -431,6 +462,8 @@ Account protections:
 - Emails are matched without regard to case (`Admin@x.com` is the same account as `admin@x.com`).
 - After 5 wrong passwords the account is locked for 15 minutes. Once the lock expires, the user gets a fresh 5 attempts.
 - "Please verify your email" is only shown after a correct password, so it can't be used to discover which addresses have accounts.
+- Password reset and email verification links work once, and only their SHA-256 hash is stored, so someone who can read the database can't use them. Reset links expire after 1 hour.
+- Self-registration is disabled (`POST /api/auth/register` returns 400): admins invite users.
 - Passwords must be 8–72 characters. BCrypt ignores anything after 72 bytes, so longer passwords are rejected rather than silently cut short.
 
 ---
@@ -452,6 +485,7 @@ Authorization: Bearer <jwt-token>
 | POST | `/forgot-password` | — | Sends password reset email (always 200 — no user enumeration) |
 | POST | `/reset-password` | — | Consumes single-use token, sets new password |
 | GET/POST | `/verify-email` | — | Verifies email address via one-time token |
+| POST | `/register` | — | Disabled: always 400 (users are invited by an admin) |
 
 ### Users — `/api/users` (admin only — every endpoint)
 
@@ -474,7 +508,7 @@ Authorization: Bearer <jwt-token>
 | DELETE | `/{id}` | Delete (DRAFT only) |
 | POST | `/{id}/schedule` | Schedule for a future time |
 | POST | `/{id}/send` | Start the send pipeline immediately |
-| POST | `/{id}/test` | Send a preview to a list of test email addresses |
+| POST | `/{id}/test` | Send a preview to a list of test email addresses (`{"testEmails": [...]}`; 400 if empty or invalid) |
 | GET | `/{id}/job-status` | Poll send progress: progress %, ETA, sent/failed counts |
 | POST | `/{id}/pause` | Pause an in-progress send |
 | POST | `/{id}/resume` | Resume a paused send |
@@ -486,7 +520,7 @@ Authorization: Bearer <jwt-token>
 | GET | `/` | All lists |
 | POST | `/` | Create a list |
 | PUT | `/{id}` | Rename / update description |
-| DELETE | `/{id}` | Delete a list |
+| DELETE | `/{id}` | Delete a list and its upload history (409 if a campaign uses it) |
 | GET | `/{id}/export` | Download all recipients as CSV |
 | GET | `/{listId}/recipients` | Paginated recipients with optional `?search=` |
 | POST | `/{listId}/upload` | Upload a CSV, XLSX or XLS file (202, async — returns uploadId; 503 if the import queue is full) |
@@ -508,7 +542,7 @@ Authorization: Bearer <jwt-token>
 | POST | `/` | Create a template |
 | GET | `/{id}` | Get template |
 | PUT | `/{id}` | Update template |
-| DELETE | `/{id}` | Delete template |
+| DELETE | `/{id}` | Delete template (409 if a campaign uses it) |
 | POST | `/{id}/duplicate` | Clone template (appends " (Copy)") |
 | POST | `/upload-html` | Read an `.html`/`.htm` file (UTF-8), returns the HTML string; other files get 400 |
 
@@ -588,7 +622,7 @@ Every 3 seconds:
   SELECT * FROM email_queue
   WHERE status = 'pending'
   AND (locked_until IS NULL OR locked_until < NOW())
-  LIMIT 20
+  LIMIT 20                        ← app.sending.batch-size
   FOR UPDATE SKIP LOCKED          ← safe for multiple concurrent workers
 
   For each row:
@@ -597,9 +631,9 @@ Every 3 seconds:
 
     Success → status = SENT, store SES messageId (for webhook correlation)
     Failure → increment attempts
-              attempts < 3: status = PENDING, retry with exponential backoff
-                            (2 min → 4 min → 6 min)
-              attempts ≥ 3: status = FAILED
+              attempts < 3: status = PENDING, retry later
+                            (2 min after the 1st failure, 4 min after the 2nd)
+              attempts = 3: status = FAILED
 
   Update campaign_job counters atomically (SQL INCREMENT)
   If 0 pending rows remain → job.status = COMPLETED
@@ -617,7 +651,7 @@ When the email client loads this image, `TrackingService.handleOpen()` fires:
 - Resolves campaign + recipient from `pixelToken`
 - Extracts IP from `X-Forwarded-For` → calls IPinfo for country/city
 - Parses User-Agent via Yauaa for device type, OS, email client
-- Sets `isAppleProxy = true` if the User-Agent contains "Apple" and "Mail" (iOS Mail's privacy prefetch — these opens are flagged so you can filter them from open rates)
+- Sets `isAppleProxy = true` if the User-Agent contains "Apple" and "Mail" (Apple Mail Privacy Protection pre-fetches images, so these opens are flagged and can be filtered out of open rates)
 - Saves a `TrackingEvent(type=open)`
 - Returns the 67-byte PNG so the email renders normally
 
@@ -659,11 +693,11 @@ Once an email is in the suppression list it can never be imported or sent to aga
 
 ### Analytics
 
-`AnalyticsService` aggregates `tracking_events` rows on demand. Results are cached with Caffeine (5-minute TTL) to avoid repeated expensive queries.
+`AnalyticsService` aggregates `tracking_events` rows on demand, on every request (nothing is cached).
 
 | Endpoint | How it's calculated |
 |---|---|
-| Overview rates | `openRate = opens / delivered × 100` (rounded to 2 dp) |
+| Overview rates | `openRate = opens / delivered × 100` (rounded to 2 dp). `delivered` comes from SES delivery events, or sent − bounced without them |
 | Timeline | `DATE_TRUNC('hour', created_at)` buckets, one row per hour |
 | Link performance | Group by `link_url`, count total + `COUNT(DISTINCT recipient_id)` for uniques |
 | Device breakdown | Group by `device_type`, count opens and clicks, calculate `%` of total |
@@ -714,7 +748,7 @@ Imports run on a dedicated thread pool, separate from the one that sends transac
 | `app.import.threads` | `4` | Imports processed at the same time |
 | `app.import.queue-capacity` | `10` | Uploads that may wait. When full, new uploads get **503** and are marked `failed` |
 
-Each waiting upload holds its file (up to 10 MB) in memory, so `queue-capacity` also limits memory use.
+Each waiting upload holds its file (up to 10 MB) in memory, so `queue-capacity` also limits memory use. `POST /api/uploads/{id}/map` runs on the same pool and answers once the import is done (503 if the pool is full).
 
 **Restarts:** on shutdown, Spring waits up to 30 s (`spring.lifecycle.timeout-per-shutdown-phase`) for running imports. Anything still unfinished can't record its result, so on the next startup `ImportRecovery` marks every upload left in `processing` as `failed`. Users can then simply upload again. *This assumes a single app instance.*
 
@@ -737,7 +771,7 @@ Import templates (with the correct column headers) are downloadable at:
 `EngagementScoreService` runs a scheduled job every night at 02:00 and recalculates a score (0–100) for every recipient using an RFM-style model:
 
 ```
-recencyScore   = (1 − min(daysSinceLastOpen, 90) / 90) × 40   (max 40 pts)
+recencyScore   = (1 − min(daysSinceLastActivity, 90) / 90) × 40   (max 40 pts; last click, else last open)
 frequencyScore = min(opened / sent, 1)                × 30   (max 30 pts)
 clickScore     = min(clicked / opened, 1)             × 30   (max 30 pts)
 
@@ -761,7 +795,7 @@ The typical pattern for adding a new resource (e.g. "Tags"):
 ### 1. Database migration
 
 ```sql
--- src/main/resources/db/migration/V23__create_tags.sql
+-- src/main/resources/db/migration/V2__create_tags.sql  (the next free number)
 CREATE TABLE tags (
     id BIGSERIAL PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
@@ -852,7 +886,7 @@ Use the existing custom exceptions — no new classes needed in most cases:
 | Malformed JSON, unknown enum value, non-numeric id, missing request parameter | 400 |
 | Unknown route | 404 |
 | Wrong HTTP method | 405 |
-| Database constraint violation | 409 |
+| Database constraint violation (prefer checking first and throwing `ConflictException` with a reason) | 409 |
 
 To get the current user in a service, use `SecurityUtils.currentUser()`. It returns 401 instead of crashing when nobody is logged in.
 
@@ -881,11 +915,15 @@ To get the current user in a service, use `SecurityUtils.currentUser()`. It retu
 
 4. **Logging levels** — everything logs at `INFO`. Raise a package with `LOGGING_LEVEL_<PACKAGE>=DEBUG` only while debugging: Spring's DEBUG output includes request details.
 
-5. **Imports and restarts:** give the app a stop grace period of at least 30 s (for example `docker stop -t 35`) so running imports can finish. Docker's default is 10 s. Anything cut off is marked `failed` at the next startup. Tune `app.import.threads` / `app.import.queue-capacity` to your memory and database capacity.
+5. **Imports and restarts:** give the app a stop grace period of at least 30 s (for example `docker run --stop-timeout 35`, or `docker stop -t 35`) so running imports can finish. Docker's default is 10 s. Anything cut off is marked `failed` at the next startup. Tune `app.import.threads` / `app.import.queue-capacity` to your memory and database capacity.
 
 6. **Single instance:** startup import recovery assumes one app instance. If you run several against the same database, revisit `ImportRecovery` first.
 
 7. **`server.forward-headers-strategy: native`** — Already configured. This ensures `X-Forwarded-For` and `X-Forwarded-Proto` are trusted when running behind a reverse proxy (Railway, Heroku, nginx, etc.).
+
+8. **Never run with `SPRING_PROFILES_ACTIVE=mock-email` in production:** emails aren't sent, and temporary passwords and reset links are written to the log.
+
+9. **Container image:** build it with the `Dockerfile` (see [Docker](#docker)). It exposes port 8080 and runs as a non-root user.
 
 ### Environment variable checklist for production
 
