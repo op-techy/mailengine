@@ -30,7 +30,7 @@ public abstract class PostgresIntegrationSupport {
         Runtime.getRuntime().addShutdownHook(new Thread(POSTGRES::stop, "stop-postgres"));
     }
 
-    /** The admin seeded by V21 has id 1; requests made "as" this user pass every role check. */
+    /** The admin seeded by V1 has id 1; requests made "as" this user pass every role check. */
     protected static final UsernamePasswordAuthenticationToken ADMIN;
 
     static {
