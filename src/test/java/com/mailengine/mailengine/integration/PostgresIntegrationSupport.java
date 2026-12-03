@@ -55,7 +55,6 @@ public abstract class PostgresIntegrationSupport {
         r.add("aws.secret-access-key", () -> "test");
         r.add("aws.from-email", () -> "noreply@example.test");
         r.add("aws.s3.bucket", () -> "test-bucket");
-        r.add("ipinfo.token", () -> "test");
         r.add("app.base-url", () -> "http://localhost:8080");
         // Tests run the worker and the dispatcher by hand; the schedulers would only race with them
         r.add("app.sending.delay-ms", () -> "3600000");

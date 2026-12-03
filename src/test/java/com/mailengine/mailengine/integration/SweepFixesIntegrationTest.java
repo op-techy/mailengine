@@ -87,6 +87,41 @@ class SweepFixesIntegrationTest extends PostgresIntegrationSupport {
     }
 
     @Test
+    void clicksOnlyRedirectToLinksInThatEmail() throws Exception {
+        String token = java.util.UUID.randomUUID().toString();
+        String sent = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("https://shop.example.test/sale".getBytes(StandardCharsets.UTF_8));
+        String other = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("https://phish.example.test/login".getBytes(StandardCharsets.UTF_8));
+        jdbc.update("insert into email_queue (to_email, html_content, subject_line, from_name, from_email, click_token, status) "
+                + "values ('c@example.test', ?, 'S', 'F', 'f@example.test', ?, 'sent')",
+                "<a href=\"http://localhost/track/click/" + token + "?t=" + sent + "\">Sale</a>", token);
+
+        mvc.perform(get("/track/click/{t}", token).param("t", sent))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "https://shop.example.test/sale"));
+        mvc.perform(get("/track/click/{t}", token).param("t", other)).andExpect(status().isNotFound());
+        mvc.perform(get("/track/click/{t}", token)).andExpect(status().isNotFound());
+        mvc.perform(get("/track/click/{t}", "no-such-token").param("t", other)).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("select count(*) from tracking_events where link_url like 'https://phish%'", Integer.class))
+                .as("no fake clicks recorded").isZero();
+    }
+
+    @Test
+    void analyticsAnswersAreCached() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Cached', 'S', 'F', 'f@example.test', 'sent', 10) returning id", Long.class);
+        String first = mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign).with(authentication(ADMIN)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        jdbc.update("insert into tracking_events (campaign_id, event_type) values (?, 'open')", campaign);
+
+        mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign).with(authentication(ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(content().json(first, org.springframework.test.json.JsonCompareMode.STRICT));
+    }
+
+    @Test
     void testSendNeedsValidAddresses() throws Exception {
         for (String body : new String[]{"{}", "{\"testEmails\": []}", "{\"testEmails\": [\"not-an-email\"]}",
                 "{\"testEmails\": [\"\"]}"}) {

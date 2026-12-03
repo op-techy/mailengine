@@ -47,6 +47,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -314,6 +315,17 @@ class AuthServiceTest {
             // Only the hash is stored, so a database reader can't use the link
             assertThat(token.getToken()).isEqualTo(TokenHashing.sha256Hex(emailed.getValue()))
                     .isNotEqualTo(emailed.getValue());
+        }
+
+        @Test
+        void resetEmailsToOneAddressAreLimitedWithoutChangingTheAnswer() {
+            when(userRepository.findByEmailIgnoreCase("editor@example.com")).thenReturn(Optional.of(user));
+
+            for (int i = 0; i < 5; i++) {
+                authService.forgotPassword(forgot("editor@example.com"));   // no exception: same answer every time
+            }
+
+            verify(emailService, times(3)).sendPasswordResetEmail(eq("editor@example.com"), anyString());
         }
 
         @Test

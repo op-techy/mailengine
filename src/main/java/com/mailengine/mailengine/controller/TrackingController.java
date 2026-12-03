@@ -82,7 +82,7 @@ public class TrackingController {
      *
      * @param clickToken the unique token identifying this recipient's queued email
      * @param request    HTTP request — used to read the {@code ?t=} param, IP, and User-Agent
-     * @return 302 redirect to the original URL, or to the homepage if the token is unknown
+     * @return 302 redirect to the original URL, or 404 if the token is unknown or the link isn't in that email
      */
     @GetMapping("/click/{clickToken}")
     public ResponseEntity<Void> trackClick(
@@ -92,10 +92,8 @@ public class TrackingController {
         String originalUrl = trackingService.handleClick(clickToken, request);
 
         if (originalUrl == null) {
-            // Token not found — redirect to homepage rather than returning a 404
-            return ResponseEntity.status(HttpStatus.FOUND)
-                    .header("Location", "https://mailengine.com")
-                    .build();
+            // Unknown token, or a link that isn't in that email: never redirect somewhere we didn't send
+            return ResponseEntity.notFound().build();
         }
 
         // 302 Found — browser follows the Location header automatically

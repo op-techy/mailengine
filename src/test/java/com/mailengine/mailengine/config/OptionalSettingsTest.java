@@ -43,8 +43,16 @@ class OptionalSettingsTest {
     }
 
     @Test
-    void geoLookupWithoutTokenReturnsNothing() {
-        assertThat(new GeoIpService("").lookup("8.8.8.8")).isNull();
+    void geoLookupWithoutAUsableDatabaseReturnsNothing() throws Exception {
+        java.nio.file.Path junk = java.nio.file.Files.createTempFile("geo", ".mmdb");
+        java.nio.file.Files.writeString(junk, "not a maxmind database");
+        try {
+            assertThat(new GeoIpService("").lookup("8.8.8.8")).as("not configured").isNull();
+            assertThat(new GeoIpService("/nowhere/GeoLite2-City.mmdb").lookup("8.8.8.8")).as("missing file").isNull();
+            assertThat(new GeoIpService(junk.toString()).lookup("8.8.8.8")).as("unreadable file").isNull();
+        } finally {
+            java.nio.file.Files.delete(junk);
+        }
     }
 
     @Test

@@ -23,7 +23,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /**
  * The app starts with only the required settings (database, JWT, APP_BASE_URL, AWS_FROM_EMAIL) in the
- * mock-email profile: no Resend, SMTP, AWS, S3 or IPinfo credentials.
+ * mock-email profile: no Resend, SMTP, AWS or S3 credentials and no GeoIP database.
  *
  * <p>Not a {@link PostgresIntegrationSupport} subclass, because that one fills every credential with a fake.
  * The optional settings are set blank here, not left out, so a local {@code .env} can't fill them in.
@@ -36,7 +36,7 @@ class MinimalConfigIntegrationTest {
 
     private static final List<String> OPTIONAL = List.of(
             "RESEND_API_KEY", "MAIL_HOST", "MAIL_USERNAME", "MAIL_PASSWORD",
-            "aws.access-key-id", "aws.secret-access-key", "aws.s3.bucket", "ipinfo.token");
+            "aws.access-key-id", "aws.secret-access-key", "aws.s3.bucket", "app.geoip.database-path");
 
     @DynamicPropertySource
     static void requiredSettingsOnly(DynamicPropertyRegistry r) {

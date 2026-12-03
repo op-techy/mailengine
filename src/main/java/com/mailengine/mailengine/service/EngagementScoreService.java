@@ -1,10 +1,13 @@
 package com.mailengine.mailengine.service;
 
+import com.mailengine.mailengine.config.CacheConfig;
 import com.mailengine.mailengine.dto.response.analytics.EngagementScoreResponse;
 import com.mailengine.mailengine.entity.EngagementScore;
 import com.mailengine.mailengine.repository.EngagementScoreRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +27,7 @@ public class EngagementScoreService {
 
     @Scheduled(cron = "0 0 2 * * *")
     @Transactional
+    @CacheEvict(value = CacheConfig.ENGAGEMENT_SCORES, allEntries = true)
     public void updateAllScores() {
         log.info("Starting nightly engagement score update");
         // UTC, like every timestamp Hibernate writes (see EmailQueueRepository)
@@ -42,6 +46,7 @@ public class EngagementScoreService {
      * database session had closed, which failed with a 500.
      */
     @Transactional(readOnly = true)
+    @Cacheable(CacheConfig.ENGAGEMENT_SCORES)
     public List<EngagementScoreResponse> getScores() {
         return engagementScoreRepository.findAll().stream()
                 .map(s -> new EngagementScoreResponse(

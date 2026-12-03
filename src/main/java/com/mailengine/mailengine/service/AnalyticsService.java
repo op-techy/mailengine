@@ -1,5 +1,6 @@
 package com.mailengine.mailengine.service;
 
+import com.mailengine.mailengine.config.CacheConfig;
 import com.mailengine.mailengine.dto.response.analytics.*;
 import com.mailengine.mailengine.entity.Campaign;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
@@ -10,6 +11,7 @@ import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.Tuple;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -36,6 +38,7 @@ public class AnalyticsService {
     /**
      * Returns high‑level statistics for a given campaign.
      */
+    @Cacheable(CacheConfig.OVERVIEW)
     public CampaignAnalyticsOverview getCampaignOverview(Long campaignId) {
         Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResourceNotFoundException("Campaign not found"));
@@ -101,6 +104,7 @@ public class AnalyticsService {
     /**
      * Returns opens, clicks, and unsubscribes grouped by hour.
      */
+    @Cacheable(CacheConfig.TIMELINE)
     public List<TimelineDataPoint> getTimeline(Long campaignId) {
         String sql = """
                 SELECT
@@ -153,6 +157,7 @@ public class AnalyticsService {
     /**
      * Returns click counts per unique link.
      */
+    @Cacheable(CacheConfig.LINKS)
     public List<LinkPerformance> getLinkPerformance(Long campaignId) {
         Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResourceNotFoundException("Campaign not found"));
@@ -197,6 +202,7 @@ public class AnalyticsService {
     /**
      * Returns the distribution of opens and clicks by device type.
      */
+    @Cacheable(CacheConfig.DEVICES)
     public List<DeviceBreakdown> getDeviceBreakdown(Long campaignId) {
         String sql = """
                 SELECT
@@ -241,6 +247,7 @@ public class AnalyticsService {
     /**
      * Returns opens and clicks aggregated by country and city.
      */
+    @Cacheable(CacheConfig.GEOGRAPHY)
     public List<GeographyDataPoint> getGeographyData(Long campaignId) {
         String sql = """
                 SELECT

@@ -61,16 +61,18 @@ dependencies {
     implementation platform('software.amazon.awssdk:bom:2.25.27')
     implementation 'software.amazon.awssdk:s3'    // template images and uploads
     implementation 'software.amazon.awssdk:ses'   // sending
+    // Not called directly: the default credentials chain needs it for IAM roles assumed through STS
+    // (web identity / EKS service-account roles, role_arn profiles). SES bounce/complaint events arrive over HTTP
+    // from SNS and are verified by SnsMessageVerifier, so no SNS SDK module is needed.
     implementation 'software.amazon.awssdk:sts'
-    implementation 'software.amazon.awssdk:sns'   // SES bounce/complaint webhooks
 
     // ── Ahmed's ADDITIONS (BE-3 & BE-4) ─────────────────────────────────
 
     // Rate limiting — controls how fast the worker sends emails to SES (BE-3)
     implementation 'com.bucket4j:bucket4j-core:8.10.1'
 
-    // IPinfo — converts an IP address to country + city on open/click events (BE-4)
-    implementation 'io.ipinfo:ipinfo-spring:0.3.1'
+    // MaxMind GeoIP2: offline IP -> country + city on open/click events, from a GeoLite2/GeoIP2 database file (BE-4)
+    implementation 'com.maxmind.geoip2:geoip2:4.2.0'
 
     // User-Agent parsing — detects device type, email client, OS from request headers (BE-4)
     implementation 'nl.basjes.parse.useragent:yauaa:7.28.1'

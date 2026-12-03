@@ -60,10 +60,12 @@ MailEngine lets you:
 | Email — fallback 2 | SMTP (JavaMailSender) |
 | File storage | AWS S3 |
 | Bounce / complaint webhooks | AWS SNS → SES |
-| IP geolocation | IPinfo API |
+| IP geolocation | MaxMind GeoIP2 (GeoLite2 database file, looked up offline) |
 | User-Agent parsing | Yauaa 7.28 |
 | CSV parsing | OpenCSV 5.9 |
 | Excel parsing | Apache POI 5.5 |
+| Rate limiting | Bucket4j 8.10 (worker send rate, public auth endpoints) |
+| Caching | Caffeine via Spring Cache (analytics queries) |
 | API docs | SpringDoc / Swagger UI |
 | Testing | JUnit 6, Mockito, AssertJ, Spring Security Test, Testcontainers (PostgreSQL) |
 | Container | Docker (multi-stage build, runs as a non-root user) |
@@ -96,7 +98,7 @@ MailEngine lets you:
       ┌───────────▼──────┐  ┌───────────▼──────┐  ┌───────▼────────┐
       │  Repository Layer │  │  EmailSender     │  │  External APIs │
       │  (Spring Data JPA)│  │  (Composite)     │  │                │
-      │                  │  │  1. Resend        │  │  IPinfo        │
+      │                  │  │  1. Resend        │  │  MaxMind DB    │
       │  PostgreSQL       │  │  2. AWS SES       │  │  Yauaa (UA)   │
       │  (Flyway schema)  │  │  3. SMTP          │  │  AWS S3        │
       └──────────────────┘  └──────────────────┘  └────────────────┘
@@ -123,7 +125,7 @@ Public tracking (no auth):
 
 ```
 src/main/java/com/mailengine/mailengine/
-├── config/           # Spring beans: AwsConfig, MailConfig, OpenApiConfig, ImportExecutorConfig, JPA auditing
+├── config/           # Spring beans: AwsConfig, MailConfig, OpenApiConfig, CacheConfig, ImportExecutorConfig, JPA auditing
 ├── controller/       # REST controllers (one file per resource)
 ├── dto/
 │   ├── request/      # Inbound JSON bodies
@@ -131,7 +133,8 @@ src/main/java/com/mailengine/mailengine/
 ├── entity/           # JPA entity classes (mapped to DB tables)
 ├── exception/        # Custom exceptions + GlobalExceptionHandler
 ├── repository/       # Spring Data JPA interfaces
-├── security/         # SecurityConfig (roles, CORS), JwtService, JwtAuthFilter, SecurityUtils, TokenHashing
+├── security/         # SecurityConfig (roles, CORS), JwtService, JwtAuthFilter, AuthRateLimitFilter,
+│                     #   RateLimiter, SecurityUtils, TokenHashing
 ├── service/          # Business logic, including the EmailSender implementations
 │                     #   (Resend / SES / SMTP / Mock, combined by CompositeEmailSender)
 ├── util/             # SnsMessageVerifier (checks AWS SNS webhook signatures)
@@ -166,7 +169,7 @@ Install these before running the project locally:
 |---|---|
 | Resend account | Primary email sending |
 | AWS account | SES (email fallback), S3 (image storage), SNS (bounce/complaint webhooks) |
-| IPinfo token | IP → country/city on open and click events |
+| MaxMind GeoLite2 database | IP → country/city on open and click events (free account, offline file) |
 | ngrok | Expose local server so AWS SNS and email tracking links work |
 
 ---
@@ -299,7 +302,11 @@ All optional. Without them the app starts, SES is skipped, and image uploads ret
 | Variable | Example | Description |
 |---|---|---|
 | `CORS_ALLOWED_ORIGINS` | `https://app.yourdomain.com` | Comma-separated browser origins allowed to call the API. Default `*` (any origin) |
-| `IPINFO_TOKEN` | `abc123def456` | IPinfo API token for IP → country/city lookup on tracking events. Without it, events are stored without location |
+| `GEOIP_DATABASE_PATH` | `/data/GeoLite2-City.mmdb` | MaxMind GeoLite2 / GeoIP2 City (or Country) database file for IP → country/city on tracking events, looked up offline. Without it, events are stored without location. See [IP geolocation](#ip-geolocation) |
+| `SEND_RATE_PER_SECOND` | `14` | Emails per second the send worker may send. Match your provider's limit (SES: 14 by default, 1 in the sandbox). `0` turns the cap off. Default `14` |
+| `LOGIN_RATE_LIMIT_PER_MINUTE` | `20` | Login attempts per client IP per minute (429 beyond). Default `20` |
+| `ACCOUNT_EMAIL_RATE_LIMIT_PER_HOUR` | `10` | Forgot-password, reset-password and verify-email requests per client IP per hour. Default `10` |
+| `ANALYTICS_CACHE_TTL` | `60s` | How long analytics answers are cached. Default `60s` |
 | `SPRING_PROFILES_ACTIVE` | `mock-email` | Set to `mock-email` to log emails to console instead of sending them |
 | `LOGGING_LEVEL_<PACKAGE>` | `LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_SECURITY=DEBUG` | Raise logging for one package while debugging. Everything logs at `INFO` by default |
 
@@ -379,7 +386,7 @@ docker build -t mailengine .
 docker run -d --name mailengine -p 8080:8080 --env-file .env --stop-timeout 35 mailengine
 ```
 
-In the env file, `DB_HOST` must be reachable from inside the container: use `host.docker.internal` for a database on your machine (Docker Desktop), or the database container's name when both are on the same Docker network. `--stop-timeout 35` gives running imports time to finish on shutdown (see [Deployment](#deployment)).
+For IP geolocation, mount the MaxMind file too (see [IP geolocation](#ip-geolocation)). In the env file, `DB_HOST` must be reachable from inside the container: use `host.docker.internal` for a database on your machine (Docker Desktop), or the database container's name when both are on the same Docker network. `--stop-timeout 35` gives running imports time to finish on shutdown (see [Deployment](#deployment)).
 
 See [Testing](#testing) for the test suites.
 
@@ -461,6 +468,7 @@ Every user has one role. Spring Security enforces these rules in `SecurityConfig
 Account protections:
 - Emails are matched without regard to case (`Admin@x.com` is the same account as `admin@x.com`).
 - After 5 wrong passwords the account is locked for 15 minutes. Once the lock expires, the user gets a fresh 5 attempts.
+- Rate limits per client IP (Bucket4j): 20 login attempts a minute, and 10 forgot-password / reset-password / verify-email requests an hour (`429` with `Retry-After` beyond). On top, at most 3 reset emails per address per hour, however many clients ask, so nobody can flood an inbox. Limits are kept in memory, per app instance.
 - "Please verify your email" is only shown after a correct password, so it can't be used to discover which addresses have accounts.
 - Password reset and email verification links work once, and only their SHA-256 hash is stored, so someone who can read the database can't use them. Reset links expire after 1 hour.
 - Self-registration is disabled (`POST /api/auth/register` returns 400): admins invite users.
@@ -569,7 +577,7 @@ Authorization: Bearer <jwt-token>
 | Method | Path | Description |
 |---|---|---|
 | GET | `/open/{pixelToken}` | Called by email clients loading the 1×1 pixel |
-| GET | `/click/{clickToken}` | Logs click, redirects to original URL |
+| GET | `/click/{clickToken}` | Logs click, redirects to original URL (404 unless that link is in that email) |
 | GET | `/unsubscribe/{unsubToken}` | Marks recipient unsubscribed, returns HTML confirmation |
 
 ### Webhooks — `/webhooks` (public, no auth)
@@ -618,7 +626,7 @@ When you call `POST /api/campaigns/{id}/send`, this is what happens:
 The background worker (`EmailSenderWorker`) then picks up from the queue:
 
 ```
-Every 3 seconds:
+Every 3 seconds (at most app.sending.rate-per-second emails per second, default 14):
   SELECT * FROM email_queue
   WHERE status = 'pending'
   AND (locked_until IS NULL OR locked_until < NOW())
@@ -649,7 +657,7 @@ Every email contains three invisible tracking mechanisms:
 ```
 When the email client loads this image, `TrackingService.handleOpen()` fires:
 - Resolves campaign + recipient from `pixelToken`
-- Extracts IP from `X-Forwarded-For` → calls IPinfo for country/city
+- Extracts IP from `X-Forwarded-For` → looks up country/city in the MaxMind database (offline)
 - Parses User-Agent via Yauaa for device type, OS, email client
 - Sets `isAppleProxy = true` if the User-Agent contains "Apple" and "Mail" (Apple Mail Privacy Protection pre-fetches images, so these opens are flagged and can be filtered out of open rates)
 - Saves a `TrackingEvent(type=open)`
@@ -664,6 +672,12 @@ When the email client loads this image, `TrackingService.handleOpen()` fires:
 <a href="{APP_BASE_URL}/track/click/{clickToken}?t=aHR0cHM6Ly95b3Vyc2l0ZS5jb20vcHJpY2luZw==">See pricing</a>
 ```
 The `?t=` value is the original URL base64url-encoded. On click: log event → 302 redirect → recipient lands on original URL. Transparent to the recipient.
+
+Only links that are really in that recipient's email are followed: an unknown token, or a `?t=` that isn't in the email, gets 404. Otherwise the endpoint would be an open redirect (anyone could make a link on your domain that lands on a phishing page) and fake clicks could be recorded.
+
+#### IP geolocation
+
+Country and city come from a MaxMind database file read locally: no network call per event, no per-lookup cost. Create a free MaxMind account, download **GeoLite2 City** (`GeoLite2-City.mmdb`), and point `GEOIP_DATABASE_PATH` at it. MaxMind updates the database regularly; their `geoipupdate` tool fetches new versions, and the app loads the file at startup. A Country database works too (country only). The file is not in the repository (MaxMind's licence doesn't allow redistributing it). In Docker, mount it: `-v /path/GeoLite2-City.mmdb:/data/GeoLite2-City.mmdb:ro -e GEOIP_DATABASE_PATH=/data/GeoLite2-City.mmdb`.
 
 **Unsubscribe tracking** — a link injected near the bottom of every email:
 ```
@@ -693,7 +707,7 @@ Once an email is in the suppression list it can never be imported or sent to aga
 
 ### Analytics
 
-`AnalyticsService` aggregates `tracking_events` rows on demand, on every request (nothing is cached).
+`AnalyticsService` aggregates `tracking_events` rows on demand. Each answer is cached per campaign in memory (Caffeine) for `ANALYTICS_CACHE_TTL` (default 60 s), so a dashboard refreshing every few seconds doesn't repeat the heavy queries; numbers can lag that much during a send. Engagement scores are cached too, and cleared whenever they are recalculated.
 
 | Endpoint | How it's calculated |
 |---|---|
@@ -903,7 +917,7 @@ To get the current user in a service, use `SecurityUtils.currentUser()`. It retu
 | AWS SES | Email sending fallback + bounce/complaint webhooks |
 | AWS S3 | Template image and file storage |
 | AWS SNS | Forwards SES events to `/webhooks/ses` |
-| IPinfo | IP geolocation on tracking events |
+| MaxMind GeoLite2 / GeoIP2 database file | IP geolocation on tracking events |
 
 ### Key configuration for production
 
@@ -934,7 +948,8 @@ APP_BASE_URL, AWS_FROM_EMAIL
 CORS_ALLOWED_ORIGINS
 RESEND_API_KEY  (and/or SES via AWS_*, and/or MAIL_HOST/MAIL_PORT/MAIL_USERNAME/MAIL_PASSWORD for SMTP)
 AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (or an IAM role), AWS_S3_BUCKET
-IPINFO_TOKEN
+GEOIP_DATABASE_PATH (mount the .mmdb file)
+SEND_RATE_PER_SECOND (your provider's limit)
 ```
 
 ### Health check endpoint
