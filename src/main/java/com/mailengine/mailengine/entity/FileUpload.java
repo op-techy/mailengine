@@ -4,7 +4,9 @@ import jakarta.persistence.*;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcType;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.dialect.PostgreSQLJsonPGObjectJsonType;
 import org.hibernate.type.SqlTypes;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
@@ -39,7 +41,8 @@ public class FileUpload {
     @Column(name = "skipped_rows") private Integer skippedRows;
     @Column(name = "duplicate_rows") private Integer duplicateRows;
 
-    @JdbcTypeCode(SqlTypes.JSON)
+    // Plain json, not jsonb: jsonb reorders keys and the columns must stay in file order (V26)
+    @JdbcType(PostgreSQLJsonPGObjectJsonType.class)
     @Column(name = "column_preview")
     private Map<String, Object> columnPreview;
 

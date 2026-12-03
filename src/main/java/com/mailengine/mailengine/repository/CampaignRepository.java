@@ -17,6 +17,9 @@ import java.util.Optional;
 @Repository
 public interface CampaignRepository extends JpaRepository<Campaign, Long> {
 
+    /** How many campaigns use the template (a template in use can't be deleted). */
+    long countByTemplateId(Long templateId);
+
     Page<Campaign> findByStatus(CampaignStatus status, Pageable pageable);
 
     /** Scheduled campaigns whose send time has arrived. */
