@@ -46,6 +46,38 @@ class EmailSenderWorkerTest {
     }
 
     @Test
+    void sendingIsCappedAtTheConfiguredRate() {
+        worker.setRatePerSecond(4);
+        when(store.claimBatch(20)).thenReturn(batch(1L, 1L, 1L, 1L, 1L, 1L, 1L, 1L));
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn("id");
+
+        long start = System.nanoTime();
+        worker.processEmailBatch();
+        long millis = (System.nanoTime() - start) / 1_000_000;
+
+        // 4 go straight away, the other 4 at 4 per second
+        assertThat(millis).isGreaterThanOrEqualTo(800);
+        verify(store).recordProgress(1L, 8, 0);
+    }
+
+    @Test
+    void anInterruptedWorkerHandsTheRestOfTheBatchBack() {
+        worker.setRatePerSecond(1);
+        when(store.claimBatch(20)).thenReturn(batch(1L, 1L, 1L));
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenAnswer(i -> {
+            Thread.currentThread().interrupt();   // the app is stopping
+            return "id";
+        });
+
+        worker.processEmailBatch();
+        Thread.interrupted();   // clear the flag for the next test
+
+        verify(sender, times(1)).send(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(store).release(2L);
+        verify(store).release(3L);
+    }
+
+    @Test
     void resultsAreCountedPerCampaign() {
         when(store.claimBatch(20)).thenReturn(batch(1L, 1L, 2L, 2L, 2L));
         when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn("id");

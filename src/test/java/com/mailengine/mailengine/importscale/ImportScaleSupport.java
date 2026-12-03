@@ -81,7 +81,6 @@ abstract class ImportScaleSupport {
         r.add("aws.secret-access-key", () -> "test");
         r.add("aws.from-email", () -> "noreply@example.test");
         r.add("aws.s3.bucket", () -> "test-bucket");
-        r.add("ipinfo.token", () -> "test");
         r.add("app.base-url", () -> "http://localhost:8080");
         // Production config logs Spring at DEBUG; that would only make these runs slower and noisier
         r.add("logging.level.org.springframework", () -> "WARN");

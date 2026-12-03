@@ -7,7 +7,6 @@ import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import com.mailengine.mailengine.repository.EmailQueueRepository;
 import com.mailengine.mailengine.repository.RecipientRepository;
 import com.mailengine.mailengine.repository.TrackingEventRepository;
-import io.ipinfo.api.model.IPResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,7 +31,7 @@ import java.util.Base64;
  * <p>Every event is enriched with:
  * <ul>
  *   <li>The client IP address (respecting X-Forwarded-For for proxied requests)</li>
- *   <li>Country and city via {@link GeoIpService} (IPinfo API)</li>
+ *   <li>Country and city via {@link GeoIpService} (MaxMind GeoIP2 database, offline)</li>
  *   <li>Device type, OS, and email client via {@link UserAgentParserService} (Yauaa)</li>
  *   <li>Apple Mail proxy detection (flags artificial opens caused by iOS privacy protection)</li>
  * </ul>
@@ -145,20 +144,22 @@ public class TrackingService {
     public String handleClick(String clickToken, HttpServletRequest request) {
         EmailQueue queued = emailQueueRepository.findByClickToken(clickToken).orElse(null);
 
-        // Decode the original URL from the ?t= query parameter
-        String encodedUrl = request.getParameter("t");
-        String originalUrl = decodeUrl(encodedUrl);
-
         if (queued == null) {
             log.warn("Click token not found: {}", clickToken);
-            // Still redirect to the decoded URL if we have it — the user clicked a
-            // real link even if the token lookup failed
-            return originalUrl != null ? originalUrl : "https://mailengine.com";
+            return null;
         }
 
+        // Only redirect to a link that really is in this email. Otherwise anyone holding one tracking link
+        // (or none) could use this server to redirect people anywhere (an open redirect, good for phishing),
+        // and could record fake clicks.
+        String encodedUrl = request.getParameter("t");
+        if (encodedUrl == null || !linkIsInEmail(queued, clickToken, encodedUrl)) {
+            log.warn("Click on a link that isn't in the email (click token {})", clickToken);
+            return null;
+        }
+        String originalUrl = decodeUrl(encodedUrl);
         if (originalUrl == null) {
-            log.warn("Missing or invalid 't' parameter for click token: {}", clickToken);
-            originalUrl = "https://mailengine.com";
+            return null;
         }
 
         String ipAddress = extractIp(request);
@@ -244,10 +245,10 @@ public class TrackingService {
                                              String ipAddress,
                                              String userAgent) {
         if (ipAddress != null && !ipAddress.isEmpty()) {
-            IPResponse ipResponse = geoIpService.lookup(ipAddress);
-            if (ipResponse != null) {
-                event.setGeoCountry(ipResponse.getCountryCode());
-                event.setGeoCity(ipResponse.getCity());
+            GeoIpService.Location location = geoIpService.lookup(ipAddress);
+            if (location != null) {
+                event.setGeoCountry(location.countryCode());
+                event.setGeoCity(location.city());
             }
         }
         if (userAgent != null && !userAgent.isEmpty()) {
@@ -298,6 +299,12 @@ public class TrackingService {
      * @param encoded the base64url string from the {@code ?t=} query parameter
      * @return the decoded UTF-8 URL string, or {@code null} if input is null/blank/malformed
      */
+    /** The sent email holds each tracked link exactly as CampaignSendingService wrote it. */
+    private static boolean linkIsInEmail(EmailQueue queued, String clickToken, String encodedUrl) {
+        String html = queued.getHtmlContent();
+        return html != null && html.contains("/track/click/" + clickToken + "?t=" + encodedUrl + "\"");
+    }
+
     private String decodeUrl(String encoded) {
         if (encoded == null || encoded.isBlank()) {
             return null;

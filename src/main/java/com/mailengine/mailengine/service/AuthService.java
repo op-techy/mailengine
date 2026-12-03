@@ -11,13 +11,16 @@ import com.mailengine.mailengine.repository.EmailVerificationTokenRepository;
 import com.mailengine.mailengine.repository.PasswordResetTokenRepository;
 import com.mailengine.mailengine.repository.UserRepository;
 import com.mailengine.mailengine.security.JwtService;
+import com.mailengine.mailengine.security.RateLimiter;
 import com.mailengine.mailengine.security.SecurityUtils;
 import com.mailengine.mailengine.security.TokenHashing;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
@@ -26,6 +29,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 @Transactional
+@Slf4j
 public class AuthService {
 
     private static final int MAX_FAILED_ATTEMPTS = 5;
@@ -37,6 +41,9 @@ public class AuthService {
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
+
+    /** At most 3 password reset emails per address per hour, however many clients ask (see AuthRateLimitFilter). */
+    private final RateLimiter resetEmailsPerAddress = new RateLimiter(3, Duration.ofHours(1));
 
     public void register(RegisterRequest request) {
         throw new BadRequestException("Self-registration is disabled. Contact your administrator.");
@@ -128,6 +135,11 @@ public class AuthService {
 
     public void forgotPassword(ForgotPasswordRequest request) {
         userRepository.findByEmailIgnoreCase(normalizeEmail(request.getEmail())).ifPresent(user -> {
+            // The answer stays the same either way, so this doesn't reveal whether the address has an account
+            if (resetEmailsPerAddress.tryAcquire(user.getEmail()) > 0) {
+                log.warn("Password reset emails to user {} are rate limited", user.getId());
+                return;
+            }
             passwordResetTokenRepository.deleteByUserId(user.getId());
             String token = UUID.randomUUID().toString();
             // Only the hash is stored; the token itself exists only in the email

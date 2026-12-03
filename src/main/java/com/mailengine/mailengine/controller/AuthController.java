@@ -36,19 +36,13 @@ public class AuthController {
     private final AuthService authService;
 
     /**
-     * Registers a new company account and its first admin user.
+     * Self-registration is disabled: this is a single-organisation install, and admins invite users
+     * ({@code POST /api/users/invite}). Kept so old clients get a clear 400 instead of a 404.
      *
      * <p>POST /api/auth/register
      *
-     * <p>Flow:
-     * <ol>
-     *   <li>Creates an {@code Account} (company) and a {@code User} with role ADMIN.</li>
-     *   <li>Sends a verification email with a 24-hour token.</li>
-     *   <li>User must click the link before they can log in.</li>
-     * </ol>
-     *
-     * @param request registration details: name, email, password, companyName
-     * @return 201 Created with a message to check email
+     * @param request ignored
+     * @return 400 with an explanation
      */
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.BAD_REQUEST)
