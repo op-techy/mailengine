@@ -379,7 +379,7 @@ java -jar build/libs/mailengine-0.0.1-SNAPSHOT.jar
 
 ### Docker
 
-The `Dockerfile` builds the app with JDK 21 and runs it on a JRE 21 image as a non-root user. Gradle downloads are kept in a BuildKit cache, so rebuilds are quick.
+The `Dockerfile` builds the app with JDK 21 and runs it on a JRE 21 image as a non-root user. Gradle and all dependencies are downloaded in their own layer (`./gradlew downloadDependencies`) before the source is copied in, so after a code change only the compile step runs. CI keeps that layer in its build cache, so it doesn't download from Maven Central on every run.
 
 ```bash
 docker build -t mailengine .

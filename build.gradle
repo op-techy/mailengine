@@ -148,3 +148,12 @@ tasks.register('scaleTest', Test) {
         exceptionFormat = 'full'
     }
 }
+// Downloads every dependency without compiling anything. The Dockerfile runs it before copying the source, so
+// the downloads sit in their own (cacheable) layer.
+tasks.register('downloadDependencies') {
+    description = 'Downloads all dependencies into the Gradle cache.'
+    def resolvable = configurations.matching { it.canBeResolved }
+    doLast {
+        resolvable.each { it.resolve() }
+    }
+}
