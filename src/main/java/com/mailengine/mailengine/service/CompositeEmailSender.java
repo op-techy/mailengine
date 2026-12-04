@@ -1,5 +1,6 @@
 package com.mailengine.mailengine.service;
 
+import java.util.Map;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,17 +29,17 @@ public class CompositeEmailSender implements EmailSender {
 
     @Override
     public String send(String toEmail, String fromName, String fromEmail,
-                       String subject, String htmlContent) {
+                       String subject, String htmlContent, Map<String, String> headers) {
 
         // 1. Try Resend API first (most reliable on Railway)
-        String messageId = resendEmailSender.send(toEmail, fromName, fromEmail, subject, htmlContent);
+        String messageId = resendEmailSender.send(toEmail, fromName, fromEmail, subject, htmlContent, headers);
         if (messageId != null) {
             return messageId;
         }
 
         // 2. Fallback to SES if healthy
         if (sesHealthy) {
-            messageId = sesEmailSender.send(toEmail, fromName, fromEmail, subject, htmlContent);
+            messageId = sesEmailSender.send(toEmail, fromName, fromEmail, subject, htmlContent, headers);
             if (messageId != null) {
                 return messageId;
             }
@@ -46,6 +47,6 @@ public class CompositeEmailSender implements EmailSender {
         }
 
         // 3. Final fallback to SMTP
-        return smtpEmailSender.send(toEmail, fromName, fromEmail, subject, htmlContent);
+        return smtpEmailSender.send(toEmail, fromName, fromEmail, subject, htmlContent, headers);
     }
 }

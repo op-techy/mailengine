@@ -39,4 +39,14 @@ public interface CampaignJobRepository extends JpaRepository<CampaignJob, Long> 
         WHERE j.campaign.id = :campaignId
     """)
     void incrementFailedCount(@Param("campaignId") Long campaignId, @Param("count") int count);
+
+    // Atomically increments skippedCount: emails not sent because the recipient opted out after queueing
+    @Transactional
+    @Modifying
+    @Query("""
+        UPDATE CampaignJob j
+        SET j.skippedCount = COALESCE(j.skippedCount, 0) + :count
+        WHERE j.campaign.id = :campaignId
+    """)
+    void incrementSkippedCount(@Param("campaignId") Long campaignId, @Param("count") int count);
 }

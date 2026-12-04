@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -63,7 +64,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         // Each test starts with an empty outbox, so the worker only ever sees this test's emails
         jdbc.update("delete from email_queue");
         jdbc.update("update campaign_jobs set status = 'completed' where status in ('processing', 'paused')");
-        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString()))
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap()))
                 .thenAnswer(i -> "msg-" + messageIds.incrementAndGet());
     }
 
@@ -120,7 +121,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
     void pausingMidBatchLeavesNoEmailStuckAndResumeSendsTheRest() {
         long id = sentCampaign(5);
         AtomicInteger calls = new AtomicInteger();
-        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenAnswer(i -> {
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenAnswer(i -> {
             if (calls.incrementAndGet() == 2) sendingService.pauseCampaign(id);   // the user clicks Pause
             return "msg-" + messageIds.incrementAndGet();
         });
@@ -154,7 +155,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
     void emailRetriedAfterAFailureIsNotCountedAsFailed() {
         long id = sentCampaign(2);
         AtomicInteger calls = new AtomicInteger();
-        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString()))
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap()))
                 .thenAnswer(i -> calls.incrementAndGet() == 1 ? null : "msg-" + messageIds.incrementAndGet());
 
         worker.processEmailBatch();
@@ -169,7 +170,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
     @Test
     void emailThatFailsThreeTimesIsCountedOnceAndAnAllFailedCampaignIsFailed() {
         long id = sentCampaign(1);
-        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(null);
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(null);
 
         drainQueue();
 
@@ -207,7 +208,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
     @Test
     void failedEmailWaitsForItsRetryDelay() {
         long id = sentCampaign(1);
-        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(null);
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(null);
 
         worker.processEmailBatch();   // attempt 1 fails: retry in 2 minutes
         worker.processEmailBatch();   // too early: must not try again
@@ -237,6 +238,74 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    // ── Opt-outs and recipient data ─────────────────────────────────────────
+
+    @Test
+    void recipientWhoUnsubscribesMidCampaignIsSkippedAndTheCampaignStillFinishes() throws Exception {
+        long id = sentCampaign(3);
+        String token = jdbc.queryForObject(
+                "select unsub_token from email_queue where campaign_id = ? order by id limit 1", String.class, id);
+        String email = jdbc.queryForObject("select to_email from email_queue where unsub_token = ?", String.class, token);
+
+        // One-click unsubscribe from the mail client, after queueing but before the worker reaches the email
+        assertThat(mvc.perform(post("/track/unsubscribe/{token}", token)
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED).content("List-Unsubscribe=One-Click"))
+                .andReturn().getResponse().getStatus()).isEqualTo(200);
+        drainQueue();
+
+        assertThat(countQueue(id, "skipped")).isEqualTo(1);
+        assertThat(countQueue(id, "sent")).isEqualTo(2);
+        assertThat(campaignStatus(id)).isEqualTo("sent");
+        assertThat(job(id)).containsEntry("status", "completed").containsEntry("sent_count", 2)
+                .containsEntry("skipped_count", 1);
+        assertThat(sendingService.getJobStatus(id).getProgress()).isEqualTo(100);
+        assertThat(jdbc.queryForObject("select reason from suppression_list where email = ?", String.class, email))
+                .as("an unsubscribe from the email also suppresses the address").isEqualTo("unsubscribed");
+    }
+
+    @Test
+    void openingTheUnsubscribeLinkOnlyAsksForConfirmation() throws Exception {
+        long id = sentCampaign(1);
+        String token = jdbc.queryForObject("select unsub_token from email_queue where campaign_id = ?", String.class, id);
+        long recipientId = jdbc.queryForObject("select recipient_id from email_queue where campaign_id = ?", Long.class, id);
+
+        // What a link scanner does: a GET must not unsubscribe anyone
+        var page = mvc.perform(get("/track/unsubscribe/{token}", token)).andReturn().getResponse();
+
+        assertThat(page.getStatus()).isEqualTo(200);
+        assertThat(page.getContentAsString()).contains("<form method=\"post\" action=\"" + token + "\">");
+        assertThat(recipientRepository.findById(recipientId).orElseThrow().getStatus()).isEqualTo(RecipientStatus.active);
+    }
+
+    @Test
+    void unsubscribingTwiceKeepsOneSuppressionEntry() throws Exception {
+        long id = sentCampaign(1);
+        String token = jdbc.queryForObject("select unsub_token from email_queue where campaign_id = ?", String.class, id);
+        String email = jdbc.queryForObject("select to_email from email_queue where campaign_id = ?", String.class, id);
+
+        mvc.perform(post("/track/unsubscribe/{token}", token));
+        assertThat(mvc.perform(post("/track/unsubscribe/{token}", token)).andReturn().getResponse().getStatus())
+                .isEqualTo(200);
+
+        assertThat(jdbc.queryForObject("select count(*) from suppression_list where email = ?", Integer.class, email))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void recipientDataCannotAddMarkupToTheEmail() {
+        long id = draftCampaign(1);
+        jdbc.update("""
+                update recipients set first_name = '<a href="https://evil.test">x</a>'
+                where id = (select recipient_id from recipient_list_members m
+                            join campaign_recipient_lists c on c.recipient_list_id = m.recipient_list_id
+                            where c.campaign_id = ?)""", id);
+        sendingService.sendCampaign(id);
+
+        String html = jdbc.queryForObject("select html_content from email_queue where campaign_id = ?", String.class, id);
+        assertThat(html).contains("Hi &lt;a href=&quot;https://evil.test&quot;&gt;x&lt;/a&gt;")
+                .doesNotContain("evil.test\">");
     }
 
     // ── Scheduling ──────────────────────────────────────────────────────────
@@ -502,7 +571,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
     }
 
     private Map<String, Object> job(long campaignId) {
-        return jdbc.queryForMap("select status, sent_count, failed_count from campaign_jobs where campaign_id = ?",
+        return jdbc.queryForMap("select status, sent_count, failed_count, skipped_count from campaign_jobs where campaign_id = ?",
                 campaignId);
     }
 

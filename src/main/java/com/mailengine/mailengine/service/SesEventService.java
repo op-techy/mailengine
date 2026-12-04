@@ -3,13 +3,12 @@ package com.mailengine.mailengine.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.mailengine.mailengine.entity.EmailQueue;
 import com.mailengine.mailengine.entity.Recipient;
-import com.mailengine.mailengine.entity.SuppressionList;
 import com.mailengine.mailengine.entity.TrackingEvent;
 import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import com.mailengine.mailengine.repository.EmailQueueRepository;
 import com.mailengine.mailengine.repository.RecipientRepository;
-import com.mailengine.mailengine.repository.SuppressionListRepository;
 import com.mailengine.mailengine.repository.TrackingEventRepository;
+import com.mailengine.mailengine.util.EmailAddresses;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -35,7 +34,7 @@ public class SesEventService {
     private final EmailQueueRepository emailQueueRepository;
     private final TrackingEventRepository trackingEventRepository;
     private final RecipientRepository recipientRepository;
-    private final SuppressionListRepository suppressionListRepository;
+    private final SuppressionService suppressionService;
 
     /** @param message the SES event: the parsed {@code Message} of an SNS notification */
     @Transactional
@@ -58,7 +57,7 @@ public class SesEventService {
         boolean permanentBounce = type.equals("Bounce") && "Permanent".equals(event.path("bounceType").asText());
         for (JsonNode node : event.path("recipients")) {
             // bounce/complaint list objects {"emailAddress": ...}; delivery lists plain strings
-            String address = normalize(node.isTextual() ? node.asText() : node.path("emailAddress").asText());
+            String address = EmailAddresses.normalize(node.isTextual() ? node.asText() : node.path("emailAddress").asText());
             Recipient recipient = address.isEmpty() ? null : recipientRepository.findByEmail(address)
                     .orElse(sent.map(EmailQueue::getRecipient).orElse(null));
 
@@ -78,20 +77,6 @@ public class SesEventService {
     }
 
     private void stopMailing(String address, Recipient recipient, RecipientStatus status, String reason) {
-        if (recipient != null && recipient.getStatus() == RecipientStatus.active) {
-            recipient.setStatus(status);
-            recipientRepository.save(recipient);
-        }
-        if (!address.isEmpty() && !suppressionListRepository.existsByEmail(address)) {
-            SuppressionList entry = new SuppressionList();
-            entry.setEmail(address);
-            entry.setReason(reason);
-            suppressionListRepository.save(entry);
-        }
-        log.info("Stopped mailing {} ({})", address, reason);
-    }
-
-    private static String normalize(String email) {
-        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+        suppressionService.optOut(recipient, address, status, reason);
     }
 }

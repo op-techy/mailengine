@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mailengine.mailengine.entity.Campaign;
 import com.mailengine.mailengine.entity.EmailQueue;
 import com.mailengine.mailengine.entity.Recipient;
-import com.mailengine.mailengine.entity.SuppressionList;
 import com.mailengine.mailengine.entity.TrackingEvent;
 import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import com.mailengine.mailengine.repository.EmailQueueRepository;
@@ -16,7 +15,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -36,13 +34,15 @@ class SesEventServiceTest {
     @Mock TrackingEventRepository trackingEventRepository;
     @Mock RecipientRepository recipientRepository;
     @Mock SuppressionListRepository suppressionListRepository;
-    @InjectMocks SesEventService service;
+    SesEventService service;
 
     private final ObjectMapper json = new ObjectMapper();
     private Recipient recipient;
 
     @BeforeEach
     void anEmailWasSentToAnn() {
+        service = new SesEventService(emailQueueRepository, trackingEventRepository, recipientRepository,
+                new SuppressionService(suppressionListRepository, recipientRepository));
         recipient = new Recipient();
         recipient.setId(5L);
         recipient.setEmail("ann@x.test");
@@ -61,8 +61,7 @@ class SesEventServiceTest {
                  "bounce":{"bounceType":"Permanent","bouncedRecipients":[],"recipients":[{"emailAddress":"Ann@X.test"}]}}"""));
 
         assertThat(recipient.getStatus()).isEqualTo(RecipientStatus.bounced);
-        assertThat(suppressed()).extracting(SuppressionList::getEmail, SuppressionList::getReason)
-                .containsExactly("ann@x.test", "bounced");
+        assertThat(suppressed()).containsExactly("ann@x.test", "bounced");
         assertThat(recordedType()).isEqualTo("bounce");
     }
 
@@ -73,7 +72,7 @@ class SesEventServiceTest {
                  "bounce":{"bounceType":"Transient","recipients":[{"emailAddress":"ann@x.test"}]}}"""));
 
         assertThat(recipient.getStatus()).isEqualTo(RecipientStatus.active);
-        verify(suppressionListRepository, never()).save(any());
+        verify(suppressionListRepository, never()).insertIfAbsent(any(), any());
         assertThat(recordedType()).isEqualTo("bounce");
     }
 
@@ -84,18 +83,7 @@ class SesEventServiceTest {
                  "complaint":{"recipients":[{"emailAddress":"ann@x.test"}]}}"""));
 
         assertThat(recipient.getStatus()).isEqualTo(RecipientStatus.complained);
-        assertThat(suppressed().getReason()).isEqualTo("complaint");
-    }
-
-    @Test
-    void alreadySuppressedAddressIsNotAddedTwice() throws Exception {
-        when(suppressionListRepository.existsByEmail("ann@x.test")).thenReturn(true);
-
-        service.handle(event("""
-                {"notificationType":"Complaint","mail":{"messageId":"m-1"},
-                 "complaint":{"recipients":[{"emailAddress":"ann@x.test"}]}}"""));
-
-        verify(suppressionListRepository, never()).save(any());
+        assertThat(suppressed()[1]).isEqualTo("complaint");
     }
 
     @Test
@@ -107,7 +95,7 @@ class SesEventServiceTest {
                  "bounce":{"bounceType":"Permanent","recipients":[{"emailAddress":"ann@x.test"}]}}"""));
 
         assertThat(recipient.getStatus()).isEqualTo(RecipientStatus.unsubscribed);
-        assertThat(suppressed().getReason()).isEqualTo("bounced");
+        assertThat(suppressed()[1]).isEqualTo("bounced");
     }
 
     @Test
@@ -118,7 +106,7 @@ class SesEventServiceTest {
 
         verify(trackingEventRepository, never()).save(any());
         assertThat(recipient.getStatus()).isEqualTo(RecipientStatus.bounced);
-        assertThat(suppressed().getEmail()).isEqualTo("ann@x.test");
+        assertThat(suppressed()[0]).isEqualTo("ann@x.test");
     }
 
     @Test
@@ -129,7 +117,7 @@ class SesEventServiceTest {
 
         assertThat(recordedType()).isEqualTo("delivery");
         assertThat(recipient.getStatus()).isEqualTo(RecipientStatus.active);
-        verify(suppressionListRepository, never()).save(any());
+        verify(suppressionListRepository, never()).insertIfAbsent(any(), any());
     }
 
     @Test
@@ -143,10 +131,12 @@ class SesEventServiceTest {
         return json.readTree(text);
     }
 
-    private SuppressionList suppressed() {
-        ArgumentCaptor<SuppressionList> c = ArgumentCaptor.forClass(SuppressionList.class);
-        verify(suppressionListRepository).save(c.capture());
-        return c.getValue();
+    /** The address and reason added to the suppression list. */
+    private String[] suppressed() {
+        ArgumentCaptor<String> email = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+        verify(suppressionListRepository).insertIfAbsent(email.capture(), reason.capture());
+        return new String[]{email.getValue(), reason.getValue()};
     }
 
     private String recordedType() {

@@ -8,9 +8,9 @@ import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.util.HtmlUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -26,12 +26,10 @@ public class CampaignSendingService {
     private final CampaignJobRepository campaignJobRepository;
     private final CampaignRecipientListRepository campaignRecipientListRepository;
     private final RecipientListMemberRepository recipientListMemberRepository;
-    private final SuppressionListRepository suppressionListRepository;
     private final EmailQueueRepository emailQueueRepository;
     private final EmailSender emailSender;
-
-    @Value("${app.base-url}")
-    private String baseUrl;
+    private final SuppressionService suppressionService;
+    private final TrackingUrls trackingUrls;
 
     // ─────────────────────────────────────────────────────────────────────────────
     // SEND PIPELINE
@@ -100,6 +98,7 @@ public class CampaignSendingService {
         job.setQueuedCount(recipients.size());
         job.setSentCount(0);
         job.setFailedCount(0);
+        job.setSkippedCount(0);
         job.setStartedAt(Instant.now());
         campaignJobRepository.save(job);
 
@@ -152,7 +151,8 @@ public class CampaignSendingService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "No job found for campaign: " + campaignId));
 
-        int processed = job.getSentCount() + job.getFailedCount();
+        int skipped = job.getSkippedCount() != null ? job.getSkippedCount() : 0;
+        int processed = job.getSentCount() + job.getFailedCount() + skipped;
         int total = job.getTotalEmails() != null ? job.getTotalEmails() : 0;
         int progress = total > 0 ? (int) Math.round((processed * 100.0) / total) : 0;
 
@@ -161,6 +161,7 @@ public class CampaignSendingService {
                 .totalEmails(total)
                 .sentCount(job.getSentCount())
                 .failedCount(job.getFailedCount())
+                .skippedCount(skipped)
                 .progress(progress)
                 .startedAt(job.getStartedAt())
                 .completedAt(job.getCompletedAt())
@@ -226,7 +227,7 @@ public class CampaignSendingService {
 
                 if (seenEmails.contains(email)) continue;
                 if (r.getStatus() != RecipientStatus.active) continue;
-                if (suppressionListRepository.existsByEmail(email)) continue;
+                if (suppressionService.isSuppressed(email)) continue;
 
                 seenEmails.add(email);
                 eligible.add(r);
@@ -245,12 +246,17 @@ public class CampaignSendingService {
         return result;
     }
 
+    /** Recipient data comes from imports, so it is HTML-escaped: it must never add markup or links to the email. */
     private String replaceMergeTags(String html, Recipient r) {
         return html
-                .replace("{{first_name}}", nullSafe(r.getFirstName()))
-                .replace("{{last_name}}", nullSafe(r.getLastName()))
-                .replace("{{email}}", nullSafe(r.getEmail()))
-                .replace("{{company}}", nullSafe(r.getCompany()));
+                .replace("{{first_name}}", escaped(r.getFirstName()))
+                .replace("{{last_name}}", escaped(r.getLastName()))
+                .replace("{{email}}", escaped(r.getEmail()))
+                .replace("{{company}}", escaped(r.getCompany()));
+    }
+
+    private static String escaped(String value) {
+        return value == null ? "" : HtmlUtils.htmlEscape(value);
     }
 
     private String rewriteLinksForClickTracking(String html, String clickToken) {
@@ -271,7 +277,7 @@ public class CampaignSendingService {
 
             String encoded = Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(originalUrl.getBytes(StandardCharsets.UTF_8));
-            String trackedUrl = baseUrl + "/track/click/" + clickToken + "?t=" + encoded;
+            String trackedUrl = trackingUrls.clickUrl(clickToken, encoded);
             matcher.appendReplacement(result,
                     Matcher.quoteReplacement("href=\"" + trackedUrl + "\""));
         }
@@ -280,7 +286,7 @@ public class CampaignSendingService {
     }
 
     private String injectUnsubscribeUrl(String html, String unsubToken) {
-        String unsubUrl = baseUrl + "/track/unsubscribe/" + unsubToken;
+        String unsubUrl = trackingUrls.unsubscribeUrl(unsubToken);
 
         if (html.contains("{{unsubscribe_url}}")) {
             return html.replace("{{unsubscribe_url}}", unsubUrl);
@@ -292,8 +298,7 @@ public class CampaignSendingService {
     }
 
     private String injectTrackingPixel(String html, String pixelToken) {
-        String pixelUrl = baseUrl + "/track/open/" + pixelToken
-                + "?cb=" + System.currentTimeMillis();
+        String pixelUrl = trackingUrls.pixelUrl(pixelToken);
         String pixelTag = "<img src=\"" + pixelUrl + "\" width=\"1\" height=\"1\" "
                 + "alt=\"\" style=\"display:none;\" />";
         return injectBeforeClosingBody(html, pixelTag);
@@ -305,10 +310,6 @@ public class CampaignSendingService {
             return html.substring(0, index) + content + html.substring(index);
         }
         return html + content;
-    }
-
-    private String nullSafe(String value) {
-        return value != null ? value : "";
     }
 
     private Long estimateEta(CampaignJob job, int processed, int total) {

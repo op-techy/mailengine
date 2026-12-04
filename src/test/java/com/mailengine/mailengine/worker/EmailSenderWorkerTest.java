@@ -3,18 +3,23 @@ package com.mailengine.mailengine.worker;
 import com.mailengine.mailengine.entity.Campaign;
 import com.mailengine.mailengine.entity.EmailQueue;
 import com.mailengine.mailengine.service.EmailSender;
+import com.mailengine.mailengine.service.TrackingUrls;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -31,8 +36,9 @@ class EmailSenderWorkerTest {
 
     @BeforeEach
     void setUp() {
-        worker = new EmailSenderWorker(store, sender);
+        worker = new EmailSenderWorker(store, sender, new TrackingUrls("https://mail.example.test"));
         ReflectionTestUtils.setField(worker, "batchSize", 20);
+        lenient().when(store.stillEligible(any())).thenReturn(true);
     }
 
     @Test
@@ -42,14 +48,14 @@ class EmailSenderWorkerTest {
         worker.processEmailBatch();
 
         verifyNoInteractions(sender);
-        verify(store, never()).recordProgress(anyLong(), anyInt(), anyInt());
+        verify(store, never()).recordProgress(anyLong(), anyInt(), anyInt(), anyInt());
     }
 
     @Test
     void sendingIsCappedAtTheConfiguredRate() {
         worker.setRatePerSecond(4);
         when(store.claimBatch(20)).thenReturn(batch(1L, 1L, 1L, 1L, 1L, 1L, 1L, 1L));
-        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn("id");
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn("id");
 
         long start = System.nanoTime();
         worker.processEmailBatch();
@@ -57,14 +63,14 @@ class EmailSenderWorkerTest {
 
         // 4 go straight away, the other 4 at 4 per second
         assertThat(millis).isGreaterThanOrEqualTo(800);
-        verify(store).recordProgress(1L, 8, 0);
+        verify(store).recordProgress(1L, 8, 0, 0);
     }
 
     @Test
     void anInterruptedWorkerHandsTheRestOfTheBatchBack() {
         worker.setRatePerSecond(1);
         when(store.claimBatch(20)).thenReturn(batch(1L, 1L, 1L));
-        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenAnswer(i -> {
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenAnswer(i -> {
             Thread.currentThread().interrupt();   // the app is stopping
             return "id";
         });
@@ -72,7 +78,7 @@ class EmailSenderWorkerTest {
         worker.processEmailBatch();
         Thread.interrupted();   // clear the flag for the next test
 
-        verify(sender, times(1)).send(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(sender, times(1)).send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap());
         verify(store).release(2L);
         verify(store).release(3L);
     }
@@ -80,40 +86,40 @@ class EmailSenderWorkerTest {
     @Test
     void resultsAreCountedPerCampaign() {
         when(store.claimBatch(20)).thenReturn(batch(1L, 1L, 2L, 2L, 2L));
-        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn("id");
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn("id");
 
         worker.processEmailBatch();
 
-        verify(store).recordProgress(1L, 2, 0);
-        verify(store).recordProgress(2L, 3, 0);
+        verify(store).recordProgress(1L, 2, 0, 0);
+        verify(store).recordProgress(2L, 3, 0, 0);
     }
 
     @Test
     void failureThatWillBeRetriedIsNotCounted() {
         when(store.claimBatch(20)).thenReturn(batch(1L, 1L));
-        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(null, "id");
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(null, "id");
         when(store.markFailed(anyLong(), anyString())).thenReturn(false);   // attempts left
 
         worker.processEmailBatch();
 
-        verify(store).recordProgress(1L, 1, 0);
+        verify(store).recordProgress(1L, 1, 0, 0);
     }
 
     @Test
     void finalFailureIsCounted() {
         when(store.claimBatch(20)).thenReturn(batch(1L));
-        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(null);
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(null);
         when(store.markFailed(anyLong(), anyString())).thenReturn(true);
 
         worker.processEmailBatch();
 
-        verify(store).recordProgress(1L, 0, 1);
+        verify(store).recordProgress(1L, 0, 1, 0);
     }
 
     @Test
     void senderThatThrowsIsTreatedAsAFailedAttempt() {
         when(store.claimBatch(20)).thenReturn(batch(1L, 1L));
-        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString()))
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap()))
                 .thenThrow(new IllegalStateException("network down")).thenReturn("id");
 
         worker.processEmailBatch();
@@ -128,7 +134,7 @@ class EmailSenderWorkerTest {
         when(store.claimBatch(20)).thenReturn(batch);
         when(store.isPaused(1L)).thenReturn(false, true);   // paused after the first email
         when(store.isPaused(2L)).thenReturn(false);
-        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn("id");
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn("id");
 
         worker.processEmailBatch();
 
@@ -137,8 +143,40 @@ class EmailSenderWorkerTest {
         verify(store).release(3L);
         verify(store).markSent(4L, "id");
         verify(store, times(2)).isPaused(1L);   // asked once, then remembered for the rest of the batch
-        verify(store).recordProgress(1L, 1, 0);
-        verify(store).recordProgress(2L, 1, 0);
+        verify(store).recordProgress(1L, 1, 0, 0);
+        verify(store).recordProgress(2L, 1, 0, 0);
+    }
+
+    @Test
+    void recipientWhoOptedOutSinceQueueingIsSkippedNotSent() {
+        List<EmailQueue> batch = batch(1L, 1L, 1L);
+        when(store.claimBatch(20)).thenReturn(batch);
+        when(store.stillEligible(batch.get(1))).thenReturn(false);   // unsubscribed mid-campaign
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn("id");
+
+        worker.processEmailBatch();
+
+        verify(sender, times(2)).send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap());
+        verify(store).markSkipped(eq(2L), anyString());
+        verify(store, never()).markSent(eq(2L), anyString());
+        verify(store).recordProgress(1L, 2, 0, 1);
+    }
+
+    @Test
+    void campaignEmailsCarryOneClickUnsubscribeHeaders() {
+        List<EmailQueue> batch = batch(1L);
+        batch.get(0).setUnsubToken("tok-123");
+        when(store.claimBatch(20)).thenReturn(batch);
+        when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn("id");
+
+        worker.processEmailBatch();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, String>> headers = ArgumentCaptor.forClass(Map.class);
+        verify(sender).send(anyString(), anyString(), anyString(), anyString(), anyString(), headers.capture());
+        assertThat(headers.getValue()).containsEntry(
+                        "List-Unsubscribe", "<https://mail.example.test/track/unsubscribe/tok-123>")
+                .containsEntry("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
     }
 
     private List<EmailQueue> batch(Long... campaignIds) {

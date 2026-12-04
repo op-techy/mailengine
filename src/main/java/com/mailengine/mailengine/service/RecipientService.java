@@ -7,6 +7,7 @@ import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import com.mailengine.mailengine.exception.BadRequestException;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.*;
+import com.mailengine.mailengine.util.EmailAddresses;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -22,7 +23,7 @@ public class RecipientService {
     private final RecipientRepository recipientRepository;
     private final RecipientListRepository recipientListRepository;
     private final RecipientListMemberRepository recipientListMemberRepository;
-    private final SuppressionListRepository suppressionListRepository;
+    private final SuppressionService suppressionService;
 
     @Transactional(readOnly = true)
     public Page<RecipientResponse> getRecipients(Long listId, String search, Pageable pageable) {
@@ -35,21 +36,22 @@ public class RecipientService {
     }
 
     public RecipientResponse addRecipient(Long listId, CreateRecipientRequest request) {
-        if (suppressionListRepository.existsByEmail(request.getEmail())) {
+        // Normalised like imports, so "Foo@X.com" can't slip past an opt-out recorded for "foo@x.com"
+        String email = EmailAddresses.normalize(request.getEmail());
+        if (suppressionService.isSuppressed(email)) {
             throw new BadRequestException("This email address is suppressed and cannot be added");
         }
 
-        Recipient recipient = recipientRepository.findByEmail(request.getEmail())
+        Recipient recipient = recipientRepository.findByEmail(email)
                 .orElseGet(() -> {
                     Recipient r = new Recipient();
-                    r.setEmail(request.getEmail());
+                    r.setEmail(email);
                     r.setStatus(RecipientStatus.active);
                     return r;
                 });
 
-        if (recipient.getStatus() == RecipientStatus.unsubscribed ||
-                recipient.getStatus() == RecipientStatus.bounced) {
-            throw new BadRequestException("Recipient has unsubscribed or bounced and cannot be added");
+        if (recipient.getStatus() != RecipientStatus.active) {
+            throw new BadRequestException("Recipient has unsubscribed, bounced or complained and cannot be added");
         }
 
         recipient.setFirstName(request.getFirstName());
@@ -67,17 +69,9 @@ public class RecipientService {
     }
 
     public void unsubscribe(String email) {
-        recipientRepository.findByEmail(email).ifPresent(r -> {
-            r.setStatus(RecipientStatus.unsubscribed);
-            recipientRepository.save(r);
-        });
-
-        if (!suppressionListRepository.existsByEmail(email)) {
-            SuppressionList entry = new SuppressionList();
-            entry.setEmail(email.toLowerCase());
-            entry.setReason("unsubscribed");
-            suppressionListRepository.save(entry);
-        }
+        String address = EmailAddresses.normalize(email);
+        Recipient recipient = recipientRepository.findByEmail(address).orElse(null);
+        suppressionService.optOut(recipient, address, RecipientStatus.unsubscribed, "unsubscribed");
     }
 
     private RecipientList findOrThrow(Long listId) {

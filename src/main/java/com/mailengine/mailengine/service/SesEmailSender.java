@@ -4,8 +4,18 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.stereotype.Component;
+import jakarta.mail.MessagingException;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
+import org.springframework.mail.javamail.MimeMessageHelper;
+import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.services.ses.SesClient;
 import software.amazon.awssdk.services.ses.model.*;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.Map;
+import java.util.Properties;
 
 /**
  * Sends emails via AWS Simple Email Service (SES).
@@ -37,8 +47,8 @@ public class SesEmailSender implements EmailSender {
     /**
      * Sends a single HTML email via AWS SES.
      *
-     * <p>Constructs the {@code From} header as: {@code "Display Name <email@domain.com>"}
-     * which is how most email clients display the sender.
+     * <p>The {@code From} header is {@code "Display Name <email@domain.com>"}, which is how most email
+     * clients display the sender.
      *
      * @param toEmail     recipient address
      * @param fromName    display name (e.g. "MailEngine Team")
@@ -49,25 +59,16 @@ public class SesEmailSender implements EmailSender {
      */
     @Override
     public String send(String toEmail, String fromName, String fromEmail,
-                       String subject, String htmlContent) {
+                       String subject, String htmlContent, Map<String, String> headers) {
         try {
-            // SES expects "Display Name <address@domain.com>" in the Source field
-            String fromHeader = fromName + " <" + fromEmail + ">";
-
-            SendEmailRequest request = SendEmailRequest.builder()
-                    .destination(Destination.builder().toAddresses(toEmail).build())
-                    .message(Message.builder()
-                            .subject(Content.builder()
-                                    .data(subject).charset("UTF-8").build())
-                            .body(Body.builder()
-                                    .html(Content.builder()
-                                            .data(htmlContent).charset("UTF-8").build())
-                                    .build())
+            // SendRawEmail, because SES's simple SendEmail can't carry extra headers (List-Unsubscribe)
+            SendRawEmailRequest request = SendRawEmailRequest.builder()
+                    .rawMessage(RawMessage.builder()
+                            .data(SdkBytes.fromByteArray(mime(toEmail, fromName, fromEmail, subject, htmlContent, headers)))
                             .build())
-                    .source(fromHeader)
                     .build();
 
-            SendEmailResponse response = sesClient.sendEmail(request);
+            SendRawEmailResponse response = sesClient.sendRawEmail(request);
             log.debug("SES accepted email to {} — messageId: {}", toEmail, response.messageId());
             // Return the SES message ID so the worker can store it for webhook matching
             return response.messageId();
@@ -85,6 +86,23 @@ public class SesEmailSender implements EmailSender {
             log.error("Unexpected SES error sending to {}: {}", toEmail, e.getMessage());
             return null;
         }
+    }
+
+    /** The complete MIME message: From "Display Name <address>", To, Subject, the HTML body and the extra headers. */
+    static byte[] mime(String toEmail, String fromName, String fromEmail, String subject, String htmlContent,
+                       Map<String, String> headers) throws MessagingException, IOException {
+        MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
+        MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+        helper.setTo(toEmail);
+        helper.setFrom(fromEmail, fromName);
+        helper.setSubject(subject);
+        helper.setText(htmlContent, true);
+        for (Map.Entry<String, String> header : headers.entrySet()) {
+            message.setHeader(header.getKey(), header.getValue());
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        message.writeTo(out);
+        return out.toByteArray();
     }
 
     /**
