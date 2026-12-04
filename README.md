@@ -464,6 +464,7 @@ Every user has one role. Spring Security enforces these rules in `SecurityConfig
 - **No token, or an invalid or expired one:** `401`.
 - **Public, no token needed:** `/api/auth/**` (except `change-password`), `/track/**`, `/webhooks/**`, Swagger, `/ready`, and `GET /api/recipient-lists/template/**`.
 - **Forced password change:** a user with `mustChangePwd` (newly invited, or reset by an admin) can only call `POST /api/auth/change-password`. Everything else returns `403` until they change it.
+- **Temporary passwords** (invites and admin resets) are 16 random characters and expire: after 7 days for an invite, 24 hours for an admin reset. Login then refuses them with `401` "Temporary password has expired"; an admin issues a new one with `POST /api/users/{id}/reset-password`. The seeded admin's first password doesn't expire.
 - **Role changes take effect on the next request**, because the user and their role are loaded from the database for every request, not taken from the token.
 - **Admins can't change their own role or delete themselves**, so at least one admin always remains.
 - `UserService` repeats the admin check as a second line of defence.
@@ -668,7 +669,7 @@ When the email client loads this image, `TrackingService.handleOpen()` fires:
 - Resolves campaign + recipient from `pixelToken`
 - Extracts IP from `X-Forwarded-For` → looks up country/city in the MaxMind database (offline)
 - Parses User-Agent via Yauaa for device type, OS, email client
-- Sets `isAppleProxy = true` if the User-Agent contains "Apple" and "Mail" (Apple Mail Privacy Protection pre-fetches images, so these opens are flagged and can be filtered out of open rates)
+- Sets `isAppleProxy = true` when the open comes from Apple's network, `17.0.0.0/8`. Apple Mail Privacy Protection pre-fetches every image through Apple's proxies, so these opens don't mean a person read the email. The flag is stored on each open event; analytics doesn't use it yet.
 - Saves a `TrackingEvent(type=open)`
 - Returns the 67-byte PNG so the email renders normally
 
@@ -944,7 +945,7 @@ To get the current user in a service, use `SecurityUtils.currentUser()`. It retu
 
 6. **Single instance:** startup import recovery assumes one app instance. If you run several against the same database, revisit `ImportRecovery` first.
 
-7. **`server.forward-headers-strategy: native`** — Already configured. This ensures `X-Forwarded-For` and `X-Forwarded-Proto` are trusted when running behind a reverse proxy (Railway, Heroku, nginx, etc.).
+7. **`server.forward-headers-strategy: native`** — Already configured. Tracking records the client IP that Tomcat works out from `X-Forwarded-For`, and Tomcat only trusts that header when it comes from an internal proxy address (private ranges such as `10.x`, `172.16–31.x`, `192.168.x` and localhost). If your reverse proxy or load balancer reaches the app from a public IP, every open and click is recorded with the proxy's IP: add the proxy's address to `server.tomcat.remoteip.internal-proxies` (a regex).
 
 8. **Never run with `SPRING_PROFILES_ACTIVE=mock-email` in production:** emails aren't sent, and temporary passwords and reset links are written to the log.
 

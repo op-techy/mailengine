@@ -496,6 +496,77 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 recipientId)).containsEntry("campaigns_sent", 1).containsEntry("campaigns_opened", 1);
     }
 
+    @Test
+    void sendQueuesEachEligibleAddressOnceAcrossLists() throws Exception {
+        RecipientList first = listWith(0);
+        RecipientList second = listWith(0);
+        Recipient inBoth = recipient("both");
+        Recipient suppressed = recipient("Suppressed");
+        Recipient unsubscribed = recipient("unsub");
+        unsubscribed.setStatus(RecipientStatus.unsubscribed);
+        recipientRepository.save(unsubscribed);
+        Recipient lower = recipient("case");
+        Recipient upper = new Recipient();
+        upper.setEmail(lower.getEmail().toUpperCase(Locale.ROOT));
+        upper.setFirstName("First");
+        upper.setStatus(RecipientStatus.active);
+        upper = recipientRepository.save(upper);
+        // the suppression list holds addresses lower-cased; the recipient's own spelling must still match
+        jdbc.update("insert into suppression_list (email, reason) values (?, 'bounced')",
+                suppressed.getEmail().toLowerCase(Locale.ROOT));
+
+        addMember(first, inBoth);
+        addMember(second, inBoth);
+        addMember(first, suppressed);
+        addMember(second, unsubscribed);
+        addMember(first, upper);
+        addMember(second, lower);
+
+        CampaignRequest req = new CampaignRequest();
+        req.setName("C" + SEQ.incrementAndGet());
+        req.setSubjectLine("Hello");
+        req.setFromName("Team");
+        req.setFromEmail("team@example.test");
+        req.setTemplateId(template().getId());
+        req.setRecipientListIds(List.of(first.getId(), second.getId()));
+        long id = campaignService.createCampaign(req).getId();
+
+        sendingService.sendCampaign(id);
+
+        assertThat(jdbc.queryForList("select recipient_id from email_queue where campaign_id = ? order by recipient_id",
+                Long.class, id))
+                .as("in both lists once; suppressed and unsubscribed left out; one of the two spellings, the older")
+                .containsExactly(inBoth.getId(), lower.getId());
+    }
+
+    @Test
+    void openRecordsTheConnectionsIpNotAForgedForwardedHeader() throws Exception {
+        long id = sentCampaign(1);
+        drainQueue();
+        String pixel = jdbc.queryForObject("select pixel_token from email_queue where campaign_id = ?", String.class, id);
+
+        // MockMvc has no proxy in front, so the forged header must simply be ignored
+        mvc.perform(get("/track/open/{token}", pixel).header("X-Forwarded-For", "17.1.2.3"));
+
+        assertThat(jdbc.queryForMap("select ip_address, is_apple_proxy from tracking_events where campaign_id = ?", id))
+                .containsEntry("ip_address", "127.0.0.1")
+                .containsEntry("is_apple_proxy", false);
+    }
+
+    @Test
+    void openFromApplesNetworkIsFlaggedAsTheMailPrivacyProxy() throws Exception {
+        long id = sentCampaign(1);
+        drainQueue();
+        String pixel = jdbc.queryForObject("select pixel_token from email_queue where campaign_id = ?", String.class, id);
+
+        mvc.perform(get("/track/open/{token}", pixel)
+                .header("User-Agent", "Mozilla/5.0")
+                .with(request -> { request.setRemoteAddr("17.58.63.1"); return request; }));
+
+        assertThat(jdbc.queryForObject("select is_apple_proxy from tracking_events where campaign_id = ?",
+                Boolean.class, id)).isTrue();
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private static final AtomicInteger SEQ = new AtomicInteger();
@@ -521,17 +592,20 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         list.setRecipientCount(recipients);
         list = listRepository.save(list);
         for (int i = 0; i < recipients; i++) {
-            Recipient r = recipient("r");
-            RecipientListMemberId mid = new RecipientListMemberId();
-            mid.setRecipientListId(list.getId());
-            mid.setRecipientId(r.getId());
-            RecipientListMember m = new RecipientListMember();
-            m.setId(mid);
-            m.setRecipientList(list);
-            m.setRecipient(r);
-            memberRepository.save(m);
+            addMember(list, recipient("r"));
         }
         return list;
+    }
+
+    private void addMember(RecipientList list, Recipient r) {
+        RecipientListMemberId mid = new RecipientListMemberId();
+        mid.setRecipientListId(list.getId());
+        mid.setRecipientId(r.getId());
+        RecipientListMember m = new RecipientListMember();
+        m.setId(mid);
+        m.setRecipientList(list);
+        m.setRecipient(r);
+        memberRepository.save(m);
     }
 
     private long draftCampaign(int recipients) {

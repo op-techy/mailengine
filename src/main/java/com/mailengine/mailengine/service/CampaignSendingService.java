@@ -24,11 +24,9 @@ public class CampaignSendingService {
 
     private final CampaignRepository campaignRepository;
     private final CampaignJobRepository campaignJobRepository;
-    private final CampaignRecipientListRepository campaignRecipientListRepository;
-    private final RecipientListMemberRepository recipientListMemberRepository;
     private final EmailQueueRepository emailQueueRepository;
+    private final RecipientRepository recipientRepository;
     private final EmailSender emailSender;
-    private final SuppressionService suppressionService;
     private final TrackingUrls trackingUrls;
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -209,31 +207,9 @@ public class CampaignSendingService {
     // PRIVATE HELPERS
     // ─────────────────────────────────────────────────────────────────────────────
 
+    /** Active, not suppressed, each address once: see {@link RecipientRepository#findEligibleForCampaign}. */
     private List<Recipient> collectEligibleRecipients(Campaign campaign) {
-        List<CampaignRecipientList> campaignLists =
-                campaignRecipientListRepository.findByCampaignId(campaign.getId());
-
-        Set<String> seenEmails = new HashSet<>();
-        List<Recipient> eligible = new ArrayList<>();
-
-        for (CampaignRecipientList crl : campaignLists) {
-            List<RecipientListMember> members =
-                    recipientListMemberRepository.findByRecipientListId(
-                            crl.getRecipientList().getId());
-
-            for (RecipientListMember member : members) {
-                Recipient r = member.getRecipient();
-                String email = r.getEmail().toLowerCase();
-
-                if (seenEmails.contains(email)) continue;
-                if (r.getStatus() != RecipientStatus.active) continue;
-                if (suppressionService.isSuppressed(email)) continue;
-
-                seenEmails.add(email);
-                eligible.add(r);
-            }
-        }
-        return eligible;
+        return recipientRepository.findEligibleForCampaign(campaign.getId());
     }
 
     private String personaliseHtml(String html, Recipient recipient,

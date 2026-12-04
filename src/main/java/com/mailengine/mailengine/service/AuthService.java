@@ -104,6 +104,11 @@ public class AuthService {
             throw new UnauthorizedException("Please verify your email before logging in");
         }
 
+        // Also only after the password matches. Not a failed attempt: the password was right, just too old.
+        if (user.isTemporaryPasswordExpired()) {
+            throw new UnauthorizedException("Temporary password has expired. Ask an administrator for a new one.");
+        }
+
         user.setFailedLoginAttempts(0);
         user.setLockedUntil(null);
         user.setLastLogin(Instant.now());
@@ -134,6 +139,7 @@ public class AuthService {
         }
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setMustChangePwd(false);
+        user.setTempPasswordExpiresAt(null);
         user.revokeTokens();
         userRepository.save(user);
 
@@ -170,6 +176,7 @@ public class AuthService {
         User user = prt.getUser();
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setMustChangePwd(false);
+        user.setTempPasswordExpiresAt(null);
         user.revokeTokens();   // a reset is often because of a suspected compromise: end every session
         userRepository.save(user);
         prt.setUsed(true);

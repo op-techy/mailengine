@@ -10,15 +10,16 @@ import com.mailengine.mailengine.exception.ConflictException;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.UserRepository;
 import com.mailengine.mailengine.security.SecurityUtils;
+import com.mailengine.mailengine.util.TemporaryPasswords;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -46,7 +47,7 @@ public class UserService {
             throw new ConflictException("A user with this email already exists");
         }
 
-        String tempPassword = "Tmp-" + UUID.randomUUID().toString().substring(0, 8);
+        String tempPassword = TemporaryPasswords.generate();
 
         User invited = new User();
         invited.setName(request.getName());
@@ -56,6 +57,7 @@ public class UserService {
         invited.setInvitedBy(current);
         invited.setEmailVerified(true);
         invited.setMustChangePwd(true);
+        invited.setTempPasswordExpiresAt(Instant.now().plus(TemporaryPasswords.INVITE_VALIDITY));
         userRepository.save(invited);
 
         emailService.sendInvitationEmail(email, tempPassword, current.getName());
@@ -85,9 +87,10 @@ public class UserService {
     public void adminResetPassword(Long id) {
         User current = requireAdmin("Only admins can reset user passwords");
         User target = findOrThrow(id);
-        String tempPassword = "Tmp-" + UUID.randomUUID().toString().substring(0, 8);
+        String tempPassword = TemporaryPasswords.generate();
         target.setPasswordHash(passwordEncoder.encode(tempPassword));
         target.setMustChangePwd(true);
+        target.setTempPasswordExpiresAt(Instant.now().plus(TemporaryPasswords.ADMIN_RESET_VALIDITY));
         target.revokeTokens();   // the user's sessions end at once
         userRepository.save(target);
         emailService.sendAdminPasswordResetEmail(target.getEmail(), tempPassword);

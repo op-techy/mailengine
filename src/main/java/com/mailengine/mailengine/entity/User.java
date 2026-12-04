@@ -70,6 +70,17 @@ public class User implements UserDetails {
     @Column(name = "token_version", nullable = false)
     private Integer tokenVersion = 0;
 
+    /** When the current temporary password stops working; null when the password isn't temporary or never expires. */
+    @Column(name = "temp_password_expires_at")
+    private Instant tempPasswordExpiresAt;
+
+    /** True when the user is still on a temporary password whose time is up. */
+    public boolean isTemporaryPasswordExpired() {
+        return Boolean.TRUE.equals(mustChangePwd)
+                && tempPasswordExpiresAt != null
+                && !Instant.now().isBefore(tempPasswordExpiresAt);
+    }
+
     /** Signs the user out everywhere: every token issued so far stops working. */
     public void revokeTokens() {
         tokenVersion = (tokenVersion == null ? 0 : tokenVersion) + 1;
