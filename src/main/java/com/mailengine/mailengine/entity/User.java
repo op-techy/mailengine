@@ -65,6 +65,16 @@ public class User implements UserDetails {
     @Column(name = "locked_until")
     private Instant lockedUntil;
 
+    /** Raised on every password change; tokens issued with an older version are refused (see JwtAuthFilter). */
+    @ColumnDefault("0")
+    @Column(name = "token_version", nullable = false)
+    private Integer tokenVersion = 0;
+
+    /** Signs the user out everywhere: every token issued so far stops working. */
+    public void revokeTokens() {
+        tokenVersion = (tokenVersion == null ? 0 : tokenVersion) + 1;
+    }
+
     @CreatedDate
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;

@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -114,12 +115,22 @@ public class AuthController {
      * prevent account takeover if an attacker already has a session.
      *
      * @param request current password and desired new password
-     * @return success message
+     * <p>Signs the user out everywhere (all earlier tokens stop working) and returns a new token,
+     * with the same fields as login, next to the message.
+     *
+     * @return success message and the new token
      */
     @PostMapping("/change-password")
-    public Map<String, String> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
-        authService.changePassword(request);
-        return Map.of("message", "Password changed");
+    public Map<String, Object> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        AuthResponse fresh = authService.changePassword(request);
+        // Every earlier token, this request's included, stops working: the client must keep the new one
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("message", "Password changed");
+        body.put("token", fresh.token());
+        body.put("user", fresh.user());
+        body.put("expiresIn", fresh.expiresIn());
+        body.put("mustChangePassword", fresh.mustChangePassword());
+        return body;
     }
 
     /**

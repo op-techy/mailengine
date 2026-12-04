@@ -244,6 +244,19 @@ class AuthServiceTest {
         }
 
         @Test
+        void changeSignsOutEverySessionAndReturnsAFreshToken() {
+            Requests.authenticateAs(user);
+            int before = user.getTokenVersion();
+            when(jwtService.generateToken(user)).thenAnswer(i -> "token-v" + user.getTokenVersion());
+
+            AuthResponse fresh = authService.changePassword(change(PASSWORD, "BrandNewPass9"));
+
+            assertThat(user.getTokenVersion()).isEqualTo(before + 1);
+            assertThat(fresh.token()).as("issued after the version was raised").isEqualTo("token-v" + (before + 1));
+            assertThat(fresh.mustChangePassword()).isFalse();
+        }
+
+        @Test
         void wrongCurrentPasswordIsRejected() {
             Requests.authenticateAs(user);
             String before = user.getPasswordHash();
@@ -340,6 +353,17 @@ class AuthServiceTest {
             assertThat(user.getMustChangePwd()).isFalse();
             assertThat(token.isUsed()).isTrue();
             verify(passwordResetTokenRepository).save(token);
+        }
+
+        @Test
+        void resetSignsOutEverySession() {
+            int before = user.getTokenVersion();
+            PasswordResetToken token = new PasswordResetToken("tok", user, Instant.now().plusSeconds(600));
+            when(passwordResetTokenRepository.findByToken(TokenHashing.sha256Hex("tok"))).thenReturn(Optional.of(token));
+
+            authService.resetPassword(reset("tok", "BrandNewPass9"));
+
+            assertThat(user.getTokenVersion()).isEqualTo(before + 1);
         }
 
         @Test

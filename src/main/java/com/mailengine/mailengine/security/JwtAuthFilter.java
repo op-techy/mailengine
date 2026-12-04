@@ -51,14 +51,16 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         final String jwt = authHeader.substring(7);
 
         try {
-            if (!jwtService.isTokenValid(jwt)) {
+            JwtService.TokenClaims claims = jwtService.parse(jwt);   // throws if invalid or expired
+            User user = userRepository.findById(claims.userId())
+                    .orElseThrow(() -> new RuntimeException("User not found"));
+
+            // The password changed since this token was issued: it was revoked
+            int currentVersion = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
+            if (claims.tokenVersion() != currentVersion) {
                 sendUnauthorized(response, "Invalid or expired token");
                 return;
             }
-
-            String userId = jwtService.extractUserId(jwt);
-            User user = userRepository.findById(Long.parseLong(userId))
-                    .orElseThrow(() -> new RuntimeException("User not found"));
 
             // Enforce mustChangePwd — only allow change-password endpoint
             if (Boolean.TRUE.equals(user.getMustChangePwd())) {
