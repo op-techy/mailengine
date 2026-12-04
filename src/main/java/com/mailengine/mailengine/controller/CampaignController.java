@@ -43,7 +43,6 @@ public class CampaignController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        Long accountId = 1L; // TODO: replace with authenticated user's account once auth is wired
         Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
         return ResponseEntity.ok(campaignService.getCampaigns(status, pageable));
     }
