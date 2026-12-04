@@ -1,5 +1,6 @@
 package com.mailengine.mailengine.service;
 
+import com.mailengine.mailengine.util.TemporaryPasswords;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,7 +52,8 @@ public class EmailService {
                         + "  Email:    " + toEmail + "\n"
                         + "  Password: " + tempPassword + "\n\n"
                         + "Log in at: " + baseUrl + "/login\n\n"
-                        + "You will be asked to change your password on first login.");
+                        + "This password expires in " + TemporaryPasswords.describe(TemporaryPasswords.INVITE_VALIDITY)
+                        + ". You will be asked to change it on first login.");
     }
 
     @Async
@@ -61,7 +63,8 @@ public class EmailService {
                 "An administrator has reset your password.\n\n"
                         + "Your temporary password: " + tempPassword + "\n\n"
                         + "Log in at: " + baseUrl + "/login\n\n"
-                        + "You will be asked to set a new password on login.");
+                        + "This password expires in " + TemporaryPasswords.describe(TemporaryPasswords.ADMIN_RESET_VALIDITY)
+                        + ". You will be asked to set a new password on login.");
     }
 
     private void send(String to, String subject, String body) {

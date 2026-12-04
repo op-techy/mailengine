@@ -220,6 +220,49 @@ class AuthServiceTest {
             verifyNoInteractions(jwtService);
         }
 
+        @Test
+        void expiredTemporaryPasswordIsRefusedWithoutCountingAsAFailure() {
+            user.setMustChangePwd(true);
+            user.setTempPasswordExpiresAt(Instant.now().minusSeconds(1));
+            givenUserExists();
+
+            assertThatThrownBy(() -> authService.login(login("editor@example.com", PASSWORD)))
+                    .isInstanceOf(UnauthorizedException.class)
+                    .hasMessage("Temporary password has expired. Ask an administrator for a new one.");
+            assertThat(user.getFailedLoginAttempts()).isZero();
+            verifyNoInteractions(jwtService);
+        }
+
+        @Test
+        void expiredTemporaryPasswordStillGetsTheGenericMessageWhenWrong() {
+            user.setMustChangePwd(true);
+            user.setTempPasswordExpiresAt(Instant.now().minusSeconds(1));
+            givenUserExists();
+
+            assertThatThrownBy(() -> authService.login(login("editor@example.com", "wrong-password")))
+                    .isInstanceOf(UnauthorizedException.class)
+                    .hasMessage("Invalid email or password");
+        }
+
+        @Test
+        void unexpiredTemporaryPasswordLogsIn() {
+            user.setMustChangePwd(true);
+            user.setTempPasswordExpiresAt(Instant.now().plus(Duration.ofHours(1)));
+            givenUserExists();
+            when(jwtService.generateToken(user)).thenReturn("jwt");
+
+            assertThat(authService.login(login("editor@example.com", PASSWORD)).mustChangePassword()).isTrue();
+        }
+
+        @Test
+        void temporaryPasswordWithoutExpiryLogsIn() {
+            user.setMustChangePwd(true);   // the seeded admin: no expiry recorded
+            givenUserExists();
+            when(jwtService.generateToken(user)).thenReturn("jwt");
+
+            assertThat(authService.login(login("editor@example.com", PASSWORD)).token()).isEqualTo("jwt");
+        }
+
         private void givenUserExists() {
             when(userRepository.findByEmailIgnoreCase("editor@example.com")).thenReturn(Optional.of(user));
         }
@@ -233,9 +276,11 @@ class AuthServiceTest {
         @Test
         void successStoresNewHashAndClearsForcedChange() {
             user.setMustChangePwd(true);
+            user.setTempPasswordExpiresAt(Instant.now().plus(Duration.ofHours(1)));
             Requests.authenticateAs(user);
 
             authService.changePassword(change(PASSWORD, "BrandNewPass9"));
+            assertThat(user.getTempPasswordExpiresAt()).isNull();
 
             assertThat(passwordEncoder.matches("BrandNewPass9", user.getPasswordHash())).isTrue();
             assertThat(user.getPasswordHash()).isNotEqualTo("BrandNewPass9");
@@ -344,6 +389,7 @@ class AuthServiceTest {
         @Test
         void validTokenResetsPasswordOnceAndClearsForcedChange() {
             user.setMustChangePwd(true);
+            user.setTempPasswordExpiresAt(Instant.now().minusSeconds(1));
             PasswordResetToken token = new PasswordResetToken("tok", user, Instant.now().plusSeconds(600));
             when(passwordResetTokenRepository.findByToken(TokenHashing.sha256Hex("tok"))).thenReturn(Optional.of(token));
 
@@ -351,6 +397,7 @@ class AuthServiceTest {
 
             assertThat(passwordEncoder.matches("BrandNewPass9", user.getPasswordHash())).isTrue();
             assertThat(user.getMustChangePwd()).isFalse();
+            assertThat(user.getTempPasswordExpiresAt()).isNull();
             assertThat(token.isUsed()).isTrue();
             verify(passwordResetTokenRepository).save(token);
         }

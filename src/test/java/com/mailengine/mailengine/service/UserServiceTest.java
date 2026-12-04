@@ -29,12 +29,15 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -150,7 +153,9 @@ class UserServiceTest {
             ArgumentCaptor<String> tempPassword = ArgumentCaptor.forClass(String.class);
             verify(emailService).sendInvitationEmail(eq("new.person@example.com"), tempPassword.capture(),
                     eq(admin.getName()));
-            assertThat(tempPassword.getValue()).hasSizeGreaterThanOrEqualTo(8);
+            assertThat(tempPassword.getValue()).matches("[A-HJ-NP-Za-km-z2-9]{16}");
+            assertThat(invited.getTempPasswordExpiresAt())
+                    .isCloseTo(Instant.now().plus(Duration.ofDays(7)), within(Duration.ofMinutes(1)));
             assertThat(invited.getPasswordHash())
                     .as("temp password must be stored hashed, never in plain text")
                     .isNotEqualTo(tempPassword.getValue());
@@ -248,6 +253,9 @@ class UserServiceTest {
             assertThat(target.getPasswordHash()).isNotEqualTo(oldHash).isNotEqualTo(temp.getValue());
             assertThat(passwordEncoder.matches(temp.getValue(), target.getPasswordHash())).isTrue();
             assertThat(target.getMustChangePwd()).isTrue();
+            assertThat(temp.getValue()).matches("[A-HJ-NP-Za-km-z2-9]{16}");
+            assertThat(target.getTempPasswordExpiresAt())
+                    .isCloseTo(Instant.now().plus(Duration.ofHours(24)), within(Duration.ofMinutes(1)));
         }
 
         @Test

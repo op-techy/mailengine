@@ -81,8 +81,8 @@ public class TrackingService {
      *
      * <p>Apple Mail Privacy Protection (iOS 15+) pre-fetches all images before
      * the user opens the email, inflating open rates by ~15-20%. This method
-     * detects Apple proxy opens ({@code isAppleProxy = true}) so analytics can
-     * report both raw and adjusted open rates.
+     * flags opens from Apple's proxy network ({@code isAppleProxy = true}) so they can
+     * be told apart from real opens.
      *
      * @param pixelToken unique UUID identifying the queued email; embedded in the pixel URL
      * @param request    HTTP request — used to extract the client IP and User-Agent
@@ -92,9 +92,9 @@ public class TrackingService {
     public byte[] handleOpen(String pixelToken, HttpServletRequest request) {
         // Use ifPresent so we silently ignore expired or unknown tokens
         emailQueueRepository.findByPixelToken(pixelToken).ifPresent(queued -> {
-            String ipAddress = extractIp(request);
+            String ipAddress = clientIp(request);
             String userAgent = request.getHeader("User-Agent");
-            boolean isAppleProxy = isAppleMailProxy(userAgent);
+            boolean isAppleProxy = isAppleMailProxy(ipAddress);
 
             TrackingEvent event = new TrackingEvent();
             event.setCampaign(queued.getCampaign());
@@ -161,7 +161,7 @@ public class TrackingService {
             return null;
         }
 
-        String ipAddress = extractIp(request);
+        String ipAddress = clientIp(request);
         String userAgent = request.getHeader("User-Agent");
 
         TrackingEvent event = new TrackingEvent();
@@ -256,34 +256,33 @@ public class TrackingService {
     }
 
     /**
-     * Extracts the real client IP address, honouring the {@code X-Forwarded-For}
-     * header set by reverse proxies and CDNs. The first IP in the chain is the
-     * original client — subsequent IPs are intermediate proxies.
+     * The client's IP address.
      *
-     * @param request the HTTP request
-     * @return the client IP address string
+     * <p>Tomcat's {@code RemoteIpValve} ({@code server.forward-headers-strategy: native}) has already set it from
+     * {@code X-Forwarded-For}, trusting that header only when it comes from an internal proxy. Reading the header
+     * here instead would let anyone choose the IP (and so the location) that gets recorded.
      */
-    private String extractIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isEmpty()) {
-            return forwarded.split(",")[0].trim();
-        }
+    private static String clientIp(HttpServletRequest request) {
         return request.getRemoteAddr();
     }
 
     /**
-     * Detects whether an open event was triggered by Apple Mail Privacy Protection.
+     * Whether an open came from Apple Mail Privacy Protection, which fetches every image in an email through
+     * Apple's own proxies before (or without) the person opening it.
      *
-     * <p>Since iOS 15, Apple Mail pre-fetches all email images through Apple's
-     * proxy before the user opens the email. This artificially inflates open rates
-     * by 15-20%. We detect these by checking the User-Agent string.
-     *
-     * @param userAgent the raw User-Agent header value
-     * @return {@code true} if the request appears to be Apple's proxy
+     * <p>Those proxies send a generic browser User-Agent, so they are recognised by network instead: they fetch
+     * from {@code 17.0.0.0/8}, which Apple owns outright. The IP comes from {@link #clientIp}, so it can't be faked
+     * with a header.
      */
-    private boolean isAppleMailProxy(String userAgent) {
-        if (userAgent == null) return false;
-        return userAgent.contains("Apple") && userAgent.contains("Mail");
+    static boolean isAppleMailProxy(String ip) {
+        if (ip == null) return false;
+        String[] octets = ip.trim().split("\\.", -1);
+        if (octets.length != 4) return false;
+        for (String octet : octets) {
+            if (octet.isEmpty() || octet.length() > 3 || !octet.chars().allMatch(Character::isDigit)) return false;
+            if (Integer.parseInt(octet) > 255) return false;
+        }
+        return Integer.parseInt(octets[0]) == 17;
     }
 
     /**
