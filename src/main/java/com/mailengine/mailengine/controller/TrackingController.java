@@ -7,6 +7,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.util.HtmlUtils;
+
+import java.util.regex.Pattern;
 
 /**
  * Handles all public tracking endpoints embedded in outgoing emails.
@@ -20,7 +23,8 @@ import org.springframework.web.bind.annotation.*;
  * <ul>
  *   <li>{@code GET /track/open/{pixelToken}}  — logs open event, returns 1×1 PNG</li>
  *   <li>{@code GET /track/click/{clickToken}} — logs click event, 302-redirects to original URL</li>
- *   <li>{@code GET /track/unsubscribe/{unsubToken}} — marks recipient unsubscribed, shows confirmation HTML</li>
+ *   <li>{@code GET /track/unsubscribe/{unsubToken}} — confirmation page; {@code POST} (its button, or one-click
+ *       from the mail provider) unsubscribes</li>
  * </ul>
  *
  * <p>Keep these endpoints as lean as possible. Email clients time out quickly
@@ -103,38 +107,52 @@ public class TrackingController {
     }
 
     /**
-     * Unsubscribe endpoint — marks recipient as unsubscribed and shows a confirmation page.
+     * Unsubscribe link in the email footer: shows a confirmation page and changes nothing.
      *
-     * <p>Every outgoing email includes an unsubscribe link:
-     * <pre>
-     *   &lt;a href="https://api.yourapp.com/track/unsubscribe/{unsubToken}"&gt;Unsubscribe&lt;/a&gt;
-     * </pre>
-     * When clicked, the recipient's status is set to UNSUBSCRIBED in the database
-     * and a simple server-rendered HTML confirmation page is returned.
-     * No React or frontend framework is needed for this page.
+     * <p>A GET must not unsubscribe: link scanners (Outlook Safe Links, Mimecast and others) open every link
+     * in an email, which would unsubscribe people who never clicked. The page's button POSTs to the same URL.
      *
      * <p>GET /track/unsubscribe/{unsubToken}
-     *
-     * @param unsubToken the unique token identifying this recipient's queued email
-     * @return a plain HTML confirmation page
      */
     @GetMapping(value = "/unsubscribe/{unsubToken}", produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> trackUnsubscribe(@PathVariable String unsubToken) {
-        String companyName = trackingService.handleUnsubscribe(unsubToken);
+    public ResponseEntity<String> confirmUnsubscribe(@PathVariable String unsubToken) {
+        // The token is a UUID; anything else is dropped so it can't reach the HTML
+        String action = UNSUB_TOKEN.matcher(unsubToken).matches() ? unsubToken : "";
+        return ResponseEntity.ok(page("Unsubscribe?",
+                "<p>Click below to stop receiving these emails.</p>"
+                        + "<form method=\"post\" action=\"" + action + "\">"
+                        + "<button type=\"submit\">Unsubscribe</button></form>"));
+    }
 
-        // Fall back to a generic phrase if the company name cannot be resolved
+    /**
+     * Unsubscribes the recipient. Called by the confirmation page's button, and by mail providers' one-click
+     * unsubscribe (RFC 8058: the email's {@code List-Unsubscribe-Post} header; the body,
+     * {@code List-Unsubscribe=One-Click}, is not needed).
+     *
+     * <p>POST /track/unsubscribe/{unsubToken}
+     */
+    @PostMapping(value = "/unsubscribe/{unsubToken}", produces = MediaType.TEXT_HTML_VALUE)
+    public ResponseEntity<String> unsubscribe(@PathVariable String unsubToken) {
+        String companyName = trackingService.handleUnsubscribe(unsubToken);
         if (companyName == null) {
             companyName = "this mailing list";
         }
+        return ResponseEntity.ok(page("You have been unsubscribed",
+                "<p>You will no longer receive emails from <strong>" + HtmlUtils.htmlEscape(companyName)
+                        + "</strong>.</p>"));
+    }
 
-        // Minimal, responsive confirmation HTML — no external dependencies
-        String html = """
+    private static final Pattern UNSUB_TOKEN = Pattern.compile("[0-9a-fA-F-]{36}");
+
+    /** Minimal, responsive page with no external dependencies. */
+    private static String page(String heading, String bodyHtml) {
+        return """
                 <!DOCTYPE html>
                 <html lang="en">
                 <head>
                     <meta charset="UTF-8">
                     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                    <title>Unsubscribed</title>
+                    <title>%s</title>
                     <style>
                         body {
                             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -155,17 +173,19 @@ public class TrackingController {
                         }
                         h1 { color: #111827; font-size: 24px; margin-bottom: 12px; }
                         p  { color: #6b7280; font-size: 16px; line-height: 1.6; }
+                        button {
+                            font-size: 16px; padding: 10px 24px; border: 0; border-radius: 8px;
+                            background: #111827; color: white; cursor: pointer;
+                        }
                     </style>
                 </head>
                 <body>
                     <div class="card">
-                        <h1>You have been unsubscribed</h1>
-                        <p>You will no longer receive emails from <strong>%s</strong>.</p>
+                        <h1>%s</h1>
+                        %s
                     </div>
                 </body>
                 </html>
-                """.formatted(companyName);
-
-        return ResponseEntity.ok(html);
+                """.formatted(heading, heading, bodyHtml);
     }
 }

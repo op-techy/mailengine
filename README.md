@@ -116,7 +116,8 @@ Inbound webhooks:
 Public tracking (no auth):
   Email client  ──►  GET /track/open/{token}       (1×1 PNG pixel)
                 ──►  GET /track/click/{token}      (302 redirect)
-                ──►  GET /track/unsubscribe/{token} (HTML page)
+                ──►  GET /track/unsubscribe/{token} (confirmation page)
+                ──►  POST /track/unsubscribe/{token} (unsubscribe; also one-click)
 ```
 
 ---
@@ -321,6 +322,7 @@ Schema is managed entirely by **Flyway**. Never edit the database by hand — ad
 ```
 src/main/resources/db/migration/
   V1__initial_schema.sql   ← the whole schema, plus the seeded admin account
+  V2__queue_skipped.sql    ← 'skipped' queue status and campaign_jobs.skipped_count
 ```
 
 The original V1–V26 history was squashed into `V1` (no database had to be kept). Every change from now on is a new file.
@@ -346,7 +348,7 @@ Flyway applies it automatically on the next startup. **Never modify an already-a
 | `recipients` | Contact records |
 | `recipient_lists` | Named groups of recipients |
 | `suppression_list` | Emails that must never be sent to again (bounces, complaints, unsubscribes) |
-| `campaign_jobs` | Tracks the progress of an in-flight send (sentCount, failedCount, status) |
+| `campaign_jobs` | Tracks the progress of an in-flight send (sentCount, failedCount, skippedCount, status) |
 | `engagement_scores` | Per-recipient RFM engagement score, refreshed nightly |
 | `file_uploads` | Tracks async CSV/XLSX/XLS import jobs; deleted with their list |
 | `pending_upload_files` | The file of an upload waiting for a column mapping (deleted once imported, or after a day) |
@@ -517,7 +519,7 @@ Authorization: Bearer <jwt-token>
 | POST | `/{id}/schedule` | Schedule for a future time |
 | POST | `/{id}/send` | Start the send pipeline immediately |
 | POST | `/{id}/test` | Send a preview to a list of test email addresses (`{"testEmails": [...]}`; 400 if empty or invalid) |
-| GET | `/{id}/job-status` | Poll send progress: progress %, ETA, sent/failed counts |
+| GET | `/{id}/job-status` | Poll send progress: progress %, ETA, sent/failed/skipped counts |
 | POST | `/{id}/pause` | Pause an in-progress send |
 | POST | `/{id}/resume` | Resume a paused send |
 
@@ -578,7 +580,8 @@ Authorization: Bearer <jwt-token>
 |---|---|---|
 | GET | `/open/{pixelToken}` | Called by email clients loading the 1×1 pixel |
 | GET | `/click/{clickToken}` | Logs click, redirects to original URL (404 unless that link is in that email) |
-| GET | `/unsubscribe/{unsubToken}` | Marks recipient unsubscribed, returns HTML confirmation |
+| GET | `/unsubscribe/{unsubToken}` | Confirmation page with an Unsubscribe button; changes nothing (link scanners open every link) |
+| POST | `/unsubscribe/{unsubToken}` | Unsubscribes and suppresses the address. The page's button, and mail clients' one-click unsubscribe (RFC 8058) |
 
 ### Webhooks — `/webhooks` (public, no auth)
 
@@ -607,6 +610,7 @@ When you call `POST /api/campaigns/{id}/send`, this is what happens:
 
 3. Personalise HTML  (for each recipient)
    └─ Replace merge tags:  {{first_name}}  {{last_name}}  {{email}}  {{company}}
+                           (values are HTML-escaped: imported data can't add markup or links)
    └─ Rewrite links:       href="https://..."
                            → href="/track/click/{clickToken}?t={base64url(originalUrl)}"
                            (skips mailto:, #anchors, already-tracked links)
@@ -634,8 +638,12 @@ Every 3 seconds (at most app.sending.rate-per-second emails per second, default 
   FOR UPDATE SKIP LOCKED          ← safe for multiple concurrent workers
 
   For each row:
-    If campaign is PAUSED → skip
-    Send via CompositeEmailSender (Resend → SES → SMTP)
+    If campaign is PAUSED → hand back to pending
+    If the recipient is no longer active or the address is suppressed
+      (unsubscribed, bounced or complained since queueing) → status = SKIPPED, not sent
+    Send via CompositeEmailSender (Resend → SES → SMTP), with the headers
+      List-Unsubscribe: <{APP_BASE_URL}/track/unsubscribe/{unsubToken}>
+      List-Unsubscribe-Post: List-Unsubscribe=One-Click
 
     Success → status = SENT, store SES messageId (for webhook correlation)
     Failure → increment attempts
@@ -683,7 +691,7 @@ Country and city come from a MaxMind database file read locally: no network call
 ```
 {APP_BASE_URL}/track/unsubscribe/{unsubToken}
 ```
-On click: `recipient.status = UNSUBSCRIBED` → add to `suppression_list` → return HTML confirmation page.
+Opening the link shows a confirmation page with an Unsubscribe button; it changes nothing, because link scanners (Outlook Safe Links, Mimecast) open every link in an email. The button POSTs to the same URL, as does the mail client's own Unsubscribe button (one-click, from the `List-Unsubscribe` headers that Gmail and Yahoo require of bulk senders). On POST: `recipient.status = UNSUBSCRIBED` (if active) → add to `suppression_list` → return the confirmation page. The worker checks again before every email, so an unsubscribe takes effect even during a send that is already running.
 
 > `APP_BASE_URL` must be publicly reachable by real email clients. Set it to your ngrok URL during local development.
 

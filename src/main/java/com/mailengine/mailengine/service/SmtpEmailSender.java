@@ -1,5 +1,6 @@
 package com.mailengine.mailengine.service;
 
+import java.util.Map;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
@@ -56,7 +57,7 @@ public class SmtpEmailSender implements EmailSender {
      */
     @Override
     public String send(String toEmail, String fromName, String fromEmail,
-                       String subject, String htmlContent) {
+                       String subject, String htmlContent, Map<String, String> headers) {
         // MailConfig always turns SMTP auth on, so without MAIL_USERNAME there is no usable SMTP account
         if (javaMailSender instanceof JavaMailSenderImpl impl
                 && (impl.getUsername() == null || impl.getUsername().isBlank())) {
@@ -82,6 +83,10 @@ public class SmtpEmailSender implements EmailSender {
 
             // Set Reply-To so replies go to the brand email, not the SMTP account
             helper.setReplyTo(fromEmail);
+
+            for (Map.Entry<String, String> header : headers.entrySet()) {
+                message.setHeader(header.getKey(), header.getValue());
+            }
 
             javaMailSender.send(message);
 

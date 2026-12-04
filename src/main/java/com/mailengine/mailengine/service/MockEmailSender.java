@@ -1,5 +1,6 @@
 package com.mailengine.mailengine.service;
 
+import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
 import org.springframework.context.annotation.Primary;
@@ -42,11 +43,12 @@ public class MockEmailSender implements EmailSender {
      */
     @Override
     public String send(String toEmail, String fromName, String fromEmail,
-                       String subject, String htmlContent) {
+                       String subject, String htmlContent, Map<String, String> headers) {
         log.info("========== MOCK EMAIL SENT ==========");
         log.info("To: {}", toEmail);
         log.info("From: {} <{}>", fromName, fromEmail);
         log.info("Subject: {}", subject);
+        headers.forEach((name, value) -> log.info("{}: {}", name, value));
         log.info("HTML Length: {} characters", htmlContent.length());
         // The readable text and the links, so a developer can use what the email carries (an invite's
         // temporary password, a reset link) without a mail server. Development only: never run with

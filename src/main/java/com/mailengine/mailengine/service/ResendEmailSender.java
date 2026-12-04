@@ -1,5 +1,6 @@
 package com.mailengine.mailengine.service;
 
+import java.util.Map;
 import com.resend.Resend;
 import com.resend.core.exception.ResendException;
 import com.resend.services.emails.model.CreateEmailOptions;
@@ -32,7 +33,7 @@ public class ResendEmailSender implements EmailSender {
 
     @Override
     public String send(String toEmail, String fromName, String fromEmail,
-                       String subject, String htmlContent) {
+                       String subject, String htmlContent, Map<String, String> headers) {
         if (resend == null) return null;   // not configured: the caller falls back to the next sender
         try {
             String from = String.format("%s <%s>", fromName, fromEmail);
@@ -42,6 +43,7 @@ public class ResendEmailSender implements EmailSender {
                     .to(toEmail)
                     .subject(subject)
                     .html(htmlContent)
+                    .headers(headers)
                     .build();
 
             CreateEmailResponse response = resend.emails().send(options);

@@ -1,5 +1,7 @@
 package com.mailengine.mailengine.service;
 
+import java.util.Map;
+
 /**
  * Unified interface for sending a single email.
  *
@@ -30,6 +32,17 @@ public interface EmailSender {
      * @param htmlContent the fully personalised HTML body — merge tags already replaced
      * @return a unique message ID if the email was accepted; {@code null} if it failed
      */
+    default String send(String toEmail, String fromName, String fromEmail,
+                        String subject, String htmlContent) {
+        return send(toEmail, fromName, fromEmail, subject, htmlContent, Map.of());
+    }
+
+    /**
+     * Sends a single HTML email with extra headers, such as {@code List-Unsubscribe} on campaign emails.
+     *
+     * @param headers extra header names and values; may be empty, never {@code null}
+     * @return a unique message ID if the email was accepted; {@code null} if it failed
+     */
     String send(String toEmail, String fromName, String fromEmail,
-                String subject, String htmlContent);
+                String subject, String htmlContent, Map<String, String> headers);
 }

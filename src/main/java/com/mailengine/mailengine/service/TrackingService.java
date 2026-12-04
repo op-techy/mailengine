@@ -5,7 +5,6 @@ import com.mailengine.mailengine.entity.Recipient;
 import com.mailengine.mailengine.entity.TrackingEvent;
 import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import com.mailengine.mailengine.repository.EmailQueueRepository;
-import com.mailengine.mailengine.repository.RecipientRepository;
 import com.mailengine.mailengine.repository.TrackingEventRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -46,7 +45,7 @@ public class TrackingService {
 
     private final EmailQueueRepository emailQueueRepository;
     private final TrackingEventRepository trackingEventRepository;
-    private final RecipientRepository recipientRepository;
+    private final SuppressionService suppressionService;
     private final GeoIpService geoIpService;
     private final UserAgentParserService userAgentParserService;
 
@@ -209,14 +208,12 @@ public class TrackingService {
             return null;
         }
 
+        // Status and suppression list both, so the address can't come back through an import or a manual add
         Recipient recipient = queued.getRecipient();
-        if (recipient != null) {
-            recipient.setStatus(RecipientStatus.unsubscribed);
-            recipientRepository.save(recipient);
-            log.info("Recipient {} unsubscribed from campaign {}",
-                    recipient.getId(),
-                    queued.getCampaign() != null ? queued.getCampaign().getId() : "?");
-        }
+        suppressionService.optOut(recipient, queued.getToEmail(), RecipientStatus.unsubscribed, "unsubscribed");
+        log.info("Recipient {} unsubscribed from campaign {}",
+                recipient != null ? recipient.getId() : "?",
+                queued.getCampaign() != null ? queued.getCampaign().getId() : "?");
 
         // Log the unsubscribe event regardless of whether the recipient was found
         TrackingEvent event = new TrackingEvent();

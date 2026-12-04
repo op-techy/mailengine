@@ -3,10 +3,13 @@ package com.mailengine.mailengine.worker;
 import com.mailengine.mailengine.entity.EmailQueue;
 import com.mailengine.mailengine.entity.enums.CampaignStatus;
 import com.mailengine.mailengine.entity.enums.JobStatus;
+import com.mailengine.mailengine.entity.enums.RecipientStatus;
 import com.mailengine.mailengine.entity.enums.QueueStatus;
 import com.mailengine.mailengine.repository.CampaignJobRepository;
 import com.mailengine.mailengine.repository.CampaignRepository;
 import com.mailengine.mailengine.repository.EmailQueueRepository;
+import com.mailengine.mailengine.repository.RecipientRepository;
+import com.mailengine.mailengine.service.SuppressionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -39,6 +42,8 @@ public class EmailQueueStore {
     private final EmailQueueRepository emailQueueRepository;
     private final CampaignJobRepository campaignJobRepository;
     private final CampaignRepository campaignRepository;
+    private final RecipientRepository recipientRepository;
+    private final SuppressionService suppressionService;
 
     /**
      * Claims up to {@code batchSize} emails with {@code SELECT ... FOR UPDATE SKIP LOCKED}: the row locks are held
@@ -60,6 +65,30 @@ public class EmailQueueStore {
         return campaignJobRepository.findByCampaignId(campaignId)
                 .map(job -> job.getStatus() == JobStatus.paused)
                 .orElse(false);
+    }
+
+    /**
+     * Whether the email may still go out. Eligibility was checked when the campaign was queued, but a long send
+     * can run for hours: anyone who unsubscribed, bounced or complained since then must not get it.
+     */
+    @Transactional(readOnly = true)
+    public boolean stillEligible(EmailQueue queued) {
+        if (suppressionService.isSuppressed(queued.getToEmail())) return false;
+        if (queued.getRecipient() == null) return true;
+        // The claimed entity is detached: read the recipient's status as it is now
+        return recipientRepository.findById(queued.getRecipient().getId())
+                .map(r -> r.getStatus() == RecipientStatus.active)
+                .orElse(false);
+    }
+
+    /** Drops a claimed email without sending it (its recipient opted out); it is not an attempt. */
+    @Transactional
+    public void markSkipped(Long queueId, String reason) {
+        emailQueueRepository.findById(queueId).ifPresent(entry -> {
+            entry.setStatus(QueueStatus.skipped);
+            entry.setErrorMessage(reason);
+            entry.setLockedUntil(null);
+        });
     }
 
     @Transactional
@@ -108,12 +137,13 @@ public class EmailQueueStore {
      * several workers), then finishes the campaign if none of its emails is waiting or in flight any more.
      */
     @Transactional
-    public void recordProgress(Long campaignId, int sent, int failed) {
+    public void recordProgress(Long campaignId, int sent, int failed, int skipped) {
         if (sent > 0) {
             campaignJobRepository.incrementSentCount(campaignId, sent);
             campaignRepository.incrementTotalSent(campaignId, sent);
         }
         if (failed > 0) campaignJobRepository.incrementFailedCount(campaignId, failed);
+        if (skipped > 0) campaignJobRepository.incrementSkippedCount(campaignId, skipped);
 
         long open = emailQueueRepository.countByCampaignIdAndStatusIn(
                 campaignId, List.of(QueueStatus.pending, QueueStatus.sending));

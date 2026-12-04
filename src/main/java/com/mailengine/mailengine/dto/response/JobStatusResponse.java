@@ -18,6 +18,8 @@ public class JobStatusResponse {
     private Integer totalEmails;
     private Integer sentCount;
     private Integer failedCount;
+    /** Not sent because the recipient unsubscribed, bounced or complained after the campaign was queued. */
+    private Integer skippedCount;
     private Integer progress;
     private Instant startedAt;
     private Instant completedAt;

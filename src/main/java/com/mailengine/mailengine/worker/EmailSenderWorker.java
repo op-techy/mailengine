@@ -2,6 +2,7 @@ package com.mailengine.mailengine.worker;
 
 import com.mailengine.mailengine.entity.EmailQueue;
 import com.mailengine.mailengine.service.EmailSender;
+import com.mailengine.mailengine.service.TrackingUrls;
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,7 @@ public class EmailSenderWorker {
     private final EmailQueueStore store;
     /** The @Primary sender: CompositeEmailSender (Resend → SES → SMTP), or MockEmailSender in mock-email. */
     private final EmailSender emailSender;
+    private final TrackingUrls trackingUrls;
 
     @Value("${app.sending.batch-size:20}")
     private int batchSize;
@@ -57,7 +59,7 @@ public class EmailSenderWorker {
         List<EmailQueue> batch = store.claimBatch(batchSize);
         if (batch.isEmpty()) return;
 
-        Map<Long, int[]> sentAndFailedByCampaign = new LinkedHashMap<>();
+        Map<Long, int[]> resultsByCampaign = new LinkedHashMap<>();
         Set<Long> paused = new HashSet<>();
         for (int i = 0; i < batch.size(); i++) {
             EmailQueue queued = batch.get(i);
@@ -70,12 +72,19 @@ public class EmailSenderWorker {
                 continue;
             }
 
+            int[] tally = resultsByCampaign.computeIfAbsent(campaignId, id -> new int[3]);
+            // Checked before every email, so an opt-out during a long send takes effect at once
+            if (!store.stillEligible(queued)) {
+                store.markSkipped(queued.getId(), "Recipient opted out after the campaign was queued");
+                tally[2]++;
+                continue;
+            }
+
             if (!awaitSendSlot()) {
                 // Shutting down: hand the rest back so the next worker sends them straight away
                 batch.subList(i, batch.size()).forEach(rest -> store.release(rest.getId()));
                 break;
             }
-            int[] tally = sentAndFailedByCampaign.computeIfAbsent(campaignId, id -> new int[2]);
             String messageId = send(queued);
             if (messageId != null) {
                 store.markSent(queued.getId(), messageId);
@@ -85,11 +94,11 @@ public class EmailSenderWorker {
             }
         }
 
-        sentAndFailedByCampaign.forEach((campaignId, tally) -> {
-            if (campaignId != null) store.recordProgress(campaignId, tally[0], tally[1]);
+        resultsByCampaign.forEach((campaignId, tally) -> {
+            if (campaignId != null) store.recordProgress(campaignId, tally[0], tally[1], tally[2]);
         });
         log.info("Worker batch done: {} claimed, campaigns {}, paused {}", batch.size(),
-                sentAndFailedByCampaign.keySet(), paused);
+                resultsByCampaign.keySet(), paused);
     }
 
     /** Waits until the send rate allows one more email; false if interrupted (the app is stopping). */
@@ -108,10 +117,21 @@ public class EmailSenderWorker {
     private String send(EmailQueue queued) {
         try {
             return emailSender.send(queued.getToEmail(), queued.getFromName(), queued.getFromEmail(),
-                    queued.getSubjectLine(), queued.getHtmlContent());
+                    queued.getSubjectLine(), queued.getHtmlContent(), unsubscribeHeaders(queued));
         } catch (RuntimeException e) {
             log.error("Sending email {} failed: {}", queued.getId(), e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * One-click unsubscribe (RFC 8058), which Gmail and Yahoo require of bulk senders: the mail client shows an
+     * "Unsubscribe" button that POSTs to the URL.
+     */
+    private Map<String, String> unsubscribeHeaders(EmailQueue queued) {
+        if (queued.getUnsubToken() == null) return Map.of();
+        return Map.of(
+                "List-Unsubscribe", "<" + trackingUrls.unsubscribeUrl(queued.getUnsubToken()) + ">",
+                "List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
     }
 }

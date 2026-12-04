@@ -59,6 +59,11 @@ public class CampaignJob {
     @Column(name = "failed_count")
     private Integer failedCount;
 
+    // Incremented when the worker drops an email because its recipient opted out after it was queued
+    @ColumnDefault("0")
+    @Column(name = "skipped_count")
+    private Integer skippedCount;
+
     @Column(name = "started_at")
     private Instant startedAt;
 
