@@ -120,7 +120,11 @@ public class AuthService {
         );
     }
 
-    public void changePassword(ChangePasswordRequest request) {
+    /**
+     * Changes the password and signs the user out everywhere, then returns a fresh token for this session,
+     * so whoever made the change stays logged in.
+     */
+    public AuthResponse changePassword(ChangePasswordRequest request) {
         User user = SecurityUtils.currentUser();
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
             throw new BadRequestException("Current password is incorrect");
@@ -130,7 +134,15 @@ public class AuthService {
         }
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setMustChangePwd(false);
+        user.revokeTokens();
         userRepository.save(user);
+
+        return new AuthResponse(
+                jwtService.generateToken(user),
+                new AuthResponse.UserDto(user.getId(), user.getName(), user.getEmail(), user.getRole()),
+                jwtService.getExpirationTime(),
+                false
+        );
     }
 
     public void forgotPassword(ForgotPasswordRequest request) {
@@ -158,6 +170,7 @@ public class AuthService {
         User user = prt.getUser();
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setMustChangePwd(false);
+        user.revokeTokens();   // a reset is often because of a suspected compromise: end every session
         userRepository.save(user);
         prt.setUsed(true);
         passwordResetTokenRepository.save(prt);

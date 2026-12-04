@@ -1,6 +1,7 @@
 package com.mailengine.mailengine.security;
 
 import com.mailengine.mailengine.entity.User;
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
@@ -29,12 +30,37 @@ import java.util.Date;
  *   <li>{@code sub} — user ID (String, used as the JWT subject)</li>
  *   <li>{@code role} — user's role name (e.g. "admin")</li>
  *   <li>{@code email} — user's email address</li>
+ *   <li>{@code ver} — the user's token version; changing the password raises it, which revokes the token</li>
  *   <li>{@code iat} — issued-at timestamp</li>
  *   <li>{@code exp} — expiry timestamp</li>
  * </ul>
  */
 @Service
 public class JwtService {
+
+    /** The user's token version when the token was issued; see {@link User#revokeTokens()}. */
+    static final String VERSION_CLAIM = "ver";
+
+    /** Who a verified token belongs to, and the token version it was issued with. */
+    public record TokenClaims(Long userId, int tokenVersion) {
+    }
+
+    /**
+     * Verifies the token (signature and expiry) and reads its claims in one parse.
+     *
+     * <p>A token without a version, issued before versions existed, counts as version 0.
+     *
+     * @throws JwtException if the token is invalid or expired
+     */
+    public TokenClaims parse(String token) {
+        Claims claims = Jwts.parser()
+                .verifyWith(getSigningKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+        Integer version = claims.get(VERSION_CLAIM, Integer.class);
+        return new TokenClaims(Long.parseLong(claims.getSubject()), version == null ? 0 : version);
+    }
 
     /** Base64-encoded HMAC-SHA256 signing key — sourced from {@code JWT_SECRET} env var. */
     @Value("${jwt.secret}")
@@ -58,6 +84,7 @@ public class JwtService {
                 .subject(user.getId().toString())         // Who this token belongs to
                 .claim("rid", user.getRole().ordinal())     // Embedded role for future role-based access
                 .claim("email", user.getEmail())          // Convenience claim for the frontend
+                .claim(VERSION_CLAIM, user.getTokenVersion() == null ? 0 : user.getTokenVersion())
                 .issuedAt(new Date())                     // When it was created
                 .expiration(new Date(System.currentTimeMillis() + expirationMs)) // When it expires
                 .signWith(getSigningKey())                // Sign with HMAC-SHA256

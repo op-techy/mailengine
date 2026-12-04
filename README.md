@@ -297,6 +297,7 @@ All optional. Without them the app starts, SES is skipped, and image uploads ret
 | `AWS_ACCESS_KEY_ID` | `AKIA…` | IAM access key. Leave both keys unset to use the AWS SDK's default credentials chain (for example an IAM role) |
 | `AWS_SECRET_ACCESS_KEY` | `…` | IAM secret key |
 | `AWS_S3_BUCKET` | `mailengine-assets` | S3 bucket for template images and uploads |
+| `SES_SNS_TOPIC_ARNS` | `arn:aws:sns:eu-north-1:123456789012:ses-events` | Comma-separated SNS topics allowed to post to `/webhooks/ses`. Set it: unset, any SNS topic is accepted (a warning is logged at startup) |
 
 ### Optional
 
@@ -703,9 +704,11 @@ Setup (one-time in AWS console):
 1. Create an SNS topic
 2. Add an HTTP subscription pointing to `{APP_BASE_URL}/webhooks/ses`
 3. Set the SNS topic as the SES notification destination for Bounces and Complaints
+4. Set `SES_SNS_TOPIC_ARNS` to the topic's ARN
 
 On each webhook:
 - The controller verifies the AWS SNS signature to prevent spoofing
+- Messages from a topic not in `SES_SNS_TOPIC_ARNS` get 403: a valid signature proves only that the message came from SNS, not from your topic
 - Events are correlated to the right campaign + recipient via `email_queue.message_id` (the SES message ID stored when each email is sent)
 - **Bounce** → `recipient.status = BOUNCED`, add to `suppression_list`
 - **Complaint** → `recipient.status = COMPLAINED`, add to `suppression_list`

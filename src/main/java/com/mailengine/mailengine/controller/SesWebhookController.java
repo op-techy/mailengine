@@ -11,7 +11,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Value;
+
 import java.io.BufferedReader;
+import java.util.List;
 
 /**
  * Receives AWS SNS webhook notifications about SES email events.
@@ -25,6 +29,7 @@ import java.io.BufferedReader;
  * SNS then HTTP-POSTs those events to this endpoint. We:
  * <ol>
  *   <li>Verify the SNS message signature to prevent spoofing.</li>
+ *   <li>Accept only the topics in {@code SES_SNS_TOPIC_ARNS}, when it is set.</li>
  *   <li>Handle subscription confirmation (first-time setup).</li>
  *   <li>Process notifications by creating {@link TrackingEvent} rows.</li>
  * </ol>
@@ -49,6 +54,28 @@ public class SesWebhookController {
     private final SnsMessageVerifier snsMessageVerifier;
     private final ObjectMapper objectMapper;
     private final SesEventService sesEventService;
+
+    /**
+     * The SNS topics allowed to post here ({@code SES_SNS_TOPIC_ARNS}, comma-separated). A valid signature only
+     * proves a message came from SNS: from any AWS account's topic. Without this list, someone could subscribe
+     * this endpoint to a topic of their own and post forged bounces that suppress any address. Empty: any topic
+     * is accepted (with a warning at startup), as before the setting existed.
+     */
+    @Value("${app.ses.sns-topic-arns:}")
+    private List<String> allowedTopicArns = List.of();
+
+    @PostConstruct
+    void warnIfAnyTopicIsAccepted() {
+        if (allowedTopics().isEmpty()) {
+            log.warn("SES_SNS_TOPIC_ARNS is not set: /webhooks/ses accepts messages from any SNS topic. "
+                    + "Set it to your SES notification topic ARN(s).");
+        }
+    }
+
+    private List<String> allowedTopics() {
+        return allowedTopicArns == null ? List.of()
+                : allowedTopicArns.stream().map(String::trim).filter(arn -> !arn.isEmpty()).toList();
+    }
 
     /**
      * Receives and processes an SNS notification from AWS.
@@ -92,6 +119,13 @@ public class SesWebhookController {
         try {
             JsonNode root = objectMapper.readTree(body);
             String type = root.path("Type").asText();
+
+            List<String> allowed = allowedTopics();
+            String topicArn = root.path("TopicArn").asText();
+            if (!allowed.isEmpty() && !allowed.contains(topicArn)) {
+                log.warn("Rejected SNS message from unknown topic {}", topicArn);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Unknown topic");
+            }
 
             if ("SubscriptionConfirmation".equals(type)) {
                 // Log the URL; in production you would programmatically visit it

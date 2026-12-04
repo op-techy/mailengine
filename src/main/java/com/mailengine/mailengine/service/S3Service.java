@@ -5,14 +5,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
-import java.io.IOException;
 import java.util.UUID;
 
 /**
@@ -33,33 +31,34 @@ public class S3Service {
     private String region;
 
     /**
-     * Uploads a file to S3 and returns the public URL.
+     * Stores bytes in S3 under a random name and returns the public URL.
      *
-     * @param file   the file to upload
-     * @param folder the folder path within the bucket (e.g., "templates/images")
-     * @return the public URL of the uploaded file
+     * @param contentType served as the object's Content-Type; the caller decides it, never the uploading client
+     * @param extension   the file extension for the key, e.g. ".png"
+     * @param folder      the folder path within the bucket (e.g., "templates/images")
      */
-    public String uploadFile(MultipartFile file, String folder) {
+    /** @throws NotConfiguredException (503) if no bucket is set, so callers can say so before doing any work */
+    public void requireConfigured() {
         if (bucketName == null || bucketName.isBlank()) {
             throw new NotConfiguredException("File uploads are not configured on this server (AWS_S3_BUCKET is not set)");
         }
-        String fileName = generateFileName(file.getOriginalFilename());
-        String key = folder + "/" + fileName;
+    }
 
+    public String uploadBytes(byte[] data, String contentType, String extension, String folder) {
+        requireConfigured();
+        String key = folder + "/" + UUID.randomUUID() + extension;
         try {
             PutObjectRequest putObjectRequest = PutObjectRequest.builder()
                     .bucket(bucketName)
                     .key(key)
-                    .contentType(file.getContentType())
+                    .contentType(contentType)
+                    .contentDisposition("inline")
                     .build();
 
-            s3Client.putObject(putObjectRequest, RequestBody.fromBytes(file.getBytes()));
+            s3Client.putObject(putObjectRequest, RequestBody.fromBytes(data));
             log.info("File uploaded to S3: {}", key);
 
             return getPublicUrl(key);
-        } catch (IOException e) {
-            log.error("Failed to read file bytes", e);
-            throw new RuntimeException("Failed to upload file to S3", e);
         } catch (S3Exception e) {
             log.error("S3 upload failed", e);
             throw new RuntimeException("S3 upload failed: " + e.awsErrorDetails().errorMessage(), e);
@@ -80,14 +79,6 @@ public class S3Service {
 
         s3Client.deleteObject(deleteObjectRequest);
         log.info("File deleted from S3: {}", key);
-    }
-
-    private String generateFileName(String originalFilename) {
-        String extension = "";
-        if (originalFilename != null && originalFilename.contains(".")) {
-            extension = originalFilename.substring(originalFilename.lastIndexOf("."));
-        }
-        return UUID.randomUUID() + extension;
     }
 
     private String getPublicUrl(String key) {

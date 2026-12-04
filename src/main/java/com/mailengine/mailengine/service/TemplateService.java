@@ -17,6 +17,9 @@ import com.mailengine.mailengine.security.SecurityUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import com.mailengine.mailengine.util.ImageTypes;
+
+import java.io.IOException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -32,9 +35,22 @@ public class TemplateService {
     private final CampaignRepository campaignRepository;
     private final S3Service s3Service;
 
+    /**
+     * Stores a template image in the public bucket. Only PNG, JPEG, GIF and WebP are accepted, recognised from the
+     * file's content; the stored name and content type come from that, never from what the client sent.
+     */
     public String uploadImage(MultipartFile file) {
-        log.info("Uploading image to S3: {}", file.getOriginalFilename());
-        return s3Service.uploadFile(file, "templates/images");
+        s3Service.requireConfigured();   // "not configured" (503) beats "not an image" (400)
+        byte[] data;
+        try {
+            data = file.getBytes();
+        } catch (IOException e) {
+            throw new BadRequestException("The file could not be read");
+        }
+        ImageTypes.ImageType type = ImageTypes.detect(data)
+                .orElseThrow(() -> new BadRequestException("Only PNG, JPEG, GIF or WebP images can be uploaded"));
+        log.info("Uploading {} image to S3 ({} bytes)", type, data.length);
+        return s3Service.uploadBytes(data, type.contentType(), type.extension(), "templates/images");
     }
 
     @Transactional(readOnly = true)

@@ -114,6 +114,30 @@ class JwtAuthFilterTest {
     }
 
     @Test
+    void tokenIssuedBeforeAPasswordChangeIsRejectedWith401() throws Exception {
+        User user = TestUsers.user(5L, Role.editor);
+        String oldToken = bearer(user);   // version 0
+        user.revokeTokens();               // the password changed
+        when(userRepository.findById(5L)).thenReturn(Optional.of(user));
+
+        filter.doFilter(request("/api/campaigns", oldToken), response, chain);
+
+        assertUnauthorized();
+    }
+
+    @Test
+    void tokenIssuedAfterThePasswordChangeIsAccepted() throws Exception {
+        User user = TestUsers.user(5L, Role.editor);
+        user.revokeTokens();
+        when(userRepository.findById(5L)).thenReturn(Optional.of(user));
+
+        filter.doFilter(request("/api/campaigns", bearer(user)), response, chain);
+
+        assertThat(chain.getRequest()).isNotNull();
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNotNull();
+    }
+
+    @Test
     void roleIsReadFromDatabaseNotFromToken() throws Exception {
         User demoted = TestUsers.user(5L, Role.viewer);
         String adminToken = jwtService.generateToken(TestUsers.user(5L, Role.admin));

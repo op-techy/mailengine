@@ -251,6 +251,16 @@ class UserServiceTest {
         }
 
         @Test
+        void adminResetSignsTheUserOutEverywhere() {
+            User target = TestUsers.user(9L, Role.viewer);
+            when(userRepository.findById(9L)).thenReturn(Optional.of(target));
+
+            userService.adminResetPassword(9L);
+
+            assertThat(target.getTokenVersion()).isEqualTo(1);
+        }
+
+        @Test
         void listingReturnsEveryUser() {
             when(userRepository.findAll()).thenReturn(List.of(admin, TestUsers.user(2L, Role.viewer)));
 

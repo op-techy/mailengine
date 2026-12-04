@@ -9,6 +9,7 @@ import com.mailengine.mailengine.repository.RecipientListRepository;
 import com.mailengine.mailengine.repository.TrackingEventRepository;
 import com.mailengine.mailengine.repository.UserRepository;
 import com.mailengine.mailengine.service.AnalyticsService;
+import com.mailengine.mailengine.dto.response.AuthResponse;
 import com.mailengine.mailengine.service.AuthService;
 import com.mailengine.mailengine.service.CampaignSendingService;
 import com.mailengine.mailengine.service.CampaignService;
@@ -261,6 +262,7 @@ class SecurityWebTest {
         User user = TestUsers.user(11L, Role.admin);
         user.setMustChangePwd(true);
         when(userRepository.findById(11L)).thenReturn(Optional.of(user));
+        when(authService.changePassword(org.mockito.ArgumentMatchers.any())).thenReturn(new AuthResponse("fresh", null, 60_000L, false));
 
         assertThat(status("GET /api/campaigns", bearer(user))).isEqualTo(403);
         assertThat(status("GET /api/users", bearer(user))).isEqualTo(403);

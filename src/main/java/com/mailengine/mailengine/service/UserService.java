@@ -88,6 +88,7 @@ public class UserService {
         String tempPassword = "Tmp-" + UUID.randomUUID().toString().substring(0, 8);
         target.setPasswordHash(passwordEncoder.encode(tempPassword));
         target.setMustChangePwd(true);
+        target.revokeTokens();   // the user's sessions end at once
         userRepository.save(target);
         emailService.sendAdminPasswordResetEmail(target.getEmail(), tempPassword);
     }

@@ -29,6 +29,27 @@ class JwtServiceTest {
     }
 
     @Test
+    void tokenCarriesTheUsersTokenVersion() {
+        admin.setTokenVersion(3);
+
+        JwtService.TokenClaims claims = jwtService.parse(jwtService.generateToken(admin));
+
+        assertThat(claims.userId()).isEqualTo(42L);
+        assertThat(claims.tokenVersion()).isEqualTo(3);
+    }
+
+    @Test
+    void tokenIssuedBeforeVersionsExistedCountsAsVersionZero() {
+        String legacy = io.jsonwebtoken.Jwts.builder().subject("42")
+                .expiration(new java.util.Date(System.currentTimeMillis() + 60_000))
+                .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                        io.jsonwebtoken.io.Decoders.BASE64.decode(TestUsers.SECRET)))
+                .compact();
+
+        assertThat(jwtService.parse(legacy).tokenVersion()).isZero();
+    }
+
+    @Test
     void expiredTokenIsRejected() {
         JwtService expiring = TestUsers.jwtService(TestUsers.SECRET, -1_000L);
         String token = expiring.generateToken(admin);
