@@ -13,7 +13,7 @@ public class CampaignAnalyticsOverview {
     private String campaignName;
     private int totalRecipients;
     private int totalSent;
-    private int totalDelivered;
+    private int totalDelivered;   // recipients with a delivery event, once each; sent - uniqueBounces without any
     private int totalBounced;     // bounce events, repeats included
     private int uniqueBounces;    // recipients whose email bounced
     private int totalOpened;      // open events, repeat opens included

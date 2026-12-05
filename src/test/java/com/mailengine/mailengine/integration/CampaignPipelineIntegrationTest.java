@@ -626,6 +626,27 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .as("without delivery events: sent minus bounced recipients, not bounce events").isEqualTo(3);
     }
 
+    @Test
+    void overviewCountsADeliveredRecipientOnce() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Delivered', 'S', 'F', 'f@example.test', 'sent', 4) returning id", Long.class);
+        long twice = recipient("twice").getId();
+        long once = recipient("once").getId();
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type) values (?, ?, ?)";
+        jdbc.update(event, campaign, twice, "delivery");
+        jdbc.update(event, campaign, twice, "delivery");   // SNS delivered the notification again
+        jdbc.update(event, campaign, once, "delivery");
+        jdbc.update(event, campaign, once, "open");
+
+        var response = mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign).with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        var overview = objectMapper.readTree(response.getContentAsString());
+        assertThat(overview.get("totalDelivered").asInt()).as("two recipients, not three events").isEqualTo(2);
+        assertThat(overview.get("openRate").asDouble()).as("one opener of two delivered").isEqualTo(50.0);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private static final AtomicInteger SEQ = new AtomicInteger();

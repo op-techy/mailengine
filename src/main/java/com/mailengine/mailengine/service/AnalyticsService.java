@@ -56,7 +56,7 @@ public class AnalyticsService {
                 .setParameter("campaignId", campaignId)
                 .getResultList();
 
-        int opens = 0, clicks = 0, unsubs = 0, bounces = 0, complaints = 0, deliveries = 0;
+        int opens = 0, clicks = 0, unsubs = 0, bounces = 0, complaints = 0;
         for (Object[] row : results) {
             String type = (String) row[0];
             Long count = (Long) row[1];
@@ -66,7 +66,6 @@ public class AnalyticsService {
                 case "unsubscribe" -> unsubs = count.intValue();
                 case "bounce"      -> bounces = count.intValue();
                 case "complaint"   -> complaints = count.intValue();
-                case "delivery"    -> deliveries = count.intValue();
             }
         }
 
@@ -79,13 +78,14 @@ public class AnalyticsService {
                     COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'click') AS unique_clicks,
                     COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'unsubscribe') AS unique_unsubscribes,
                     COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'bounce') AS unique_bounces,
+                    COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'delivery') AS unique_deliveries,
                     COUNT(*) FILTER (WHERE event_type = 'open' AND is_apple_proxy IS TRUE) AS apple_proxy_opens,
                     COUNT(DISTINCT recipient_id) FILTER (
                         WHERE event_type = 'click'
                            OR (event_type = 'open' AND is_apple_proxy IS NOT TRUE)) AS adjusted_opens
                 FROM tracking_events
                 WHERE campaign_id = :campaignId
-                  AND event_type IN ('open', 'click', 'unsubscribe', 'bounce')
+                  AND event_type IN ('open', 'click', 'unsubscribe', 'bounce', 'delivery')
                 """, Tuple.class)
                 .setParameter("campaignId", campaignId)
                 .getSingleResult();
@@ -95,12 +95,14 @@ public class AnalyticsService {
         // A transient bounce is often followed by a permanent one for the same email, and SNS may deliver a
         // notification twice: count bounced recipients, not bounce events
         int uniqueBounces = openers.get("unique_bounces", Number.class).intValue();
+        // SNS may deliver a delivery notification twice too: count delivered recipients
+        int uniqueDeliveries = openers.get("unique_deliveries", Number.class).intValue();
         int appleProxyOpens = openers.get("apple_proxy_opens", Number.class).intValue();
         int adjustedOpens = openers.get("adjusted_opens", Number.class).intValue();
 
         int totalSent = campaign.getTotalSent() != null ? campaign.getTotalSent() : 0;
         int totalRecipients = campaign.getTotalRecipients() != null ? campaign.getTotalRecipients() : 0;
-        int delivered = deliveries > 0 ? deliveries : Math.max(0, totalSent - uniqueBounces); // fallback
+        int delivered = uniqueDeliveries > 0 ? uniqueDeliveries : Math.max(0, totalSent - uniqueBounces); // fallback
 
         // People, not events: someone who opens, clicks or unsubscribes three times counts once, so the rates
         // can't pass 100%
