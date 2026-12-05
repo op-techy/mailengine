@@ -475,6 +475,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         var points = objectMapper.readTree(response.getContentAsString());
         assertThat(points).hasSize(1);
         assertThat(points.get(0).get("opens").asInt()).isEqualTo(1);
+        assertThat(points.get(0).get("uniqueOpens").asInt()).isEqualTo(1);
         // The JVM runs in Africa/Lagos here: reading the UTC column in local time would shift the hour by one
         Instant hour = Instant.parse(points.get(0).get("period").asText());
         assertThat(hour).isIn(before.truncatedTo(ChronoUnit.HOURS), Instant.now().truncatedTo(ChronoUnit.HOURS));
@@ -645,6 +646,34 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         var overview = objectMapper.readTree(response.getContentAsString());
         assertThat(overview.get("totalDelivered").asInt()).as("two recipients, not three events").isEqualTo(2);
         assertThat(overview.get("openRate").asDouble()).as("one opener of two delivered").isEqualTo(50.0);
+    }
+
+    @Test
+    void timelineCountsEachOpenerOnceInTheHourOfTheirFirstOpen() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Timeline', 'S', 'F', 'f@example.test', 'sent', 2) returning id", Long.class);
+        long early = recipient("early").getId();
+        long late = recipient("late").getId();
+        Instant ten = Instant.parse("2026-12-01T10:15:00Z");
+        Instant eleven = Instant.parse("2026-12-01T11:20:00Z");
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type, created_at) values (?, ?, 'open', ?)";
+        jdbc.update(event, campaign, early, utc(ten));
+        jdbc.update(event, campaign, early, utc(ten.plusSeconds(60)));   // again in the same hour
+        jdbc.update(event, campaign, early, utc(eleven));                // and in a later hour
+        jdbc.update(event, campaign, late, utc(eleven));
+
+        var response = mvc.perform(get("/api/analytics/campaigns/{id}/timeline", campaign).with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        var points = objectMapper.readTree(response.getContentAsString());
+        assertThat(points).hasSize(2);
+        assertThat(points.get(0).get("period").asText()).isEqualTo("2026-12-01T10:00:00Z");
+        assertThat(points.get(0).get("opens").asInt()).isEqualTo(2);
+        assertThat(points.get(0).get("uniqueOpens").asInt()).isEqualTo(1);
+        assertThat(points.get(1).get("period").asText()).isEqualTo("2026-12-01T11:00:00Z");
+        assertThat(points.get(1).get("opens").asInt()).isEqualTo(2);
+        assertThat(points.get(1).get("uniqueOpens").asInt()).as("only the late opener is new in this hour").isEqualTo(1);
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────

@@ -12,7 +12,8 @@ import java.time.Instant;
 public class TimelineDataPoint {
     private Instant timestamp;
     private String period; // e.g., "2026-04-09T12:00:00Z" (hourly bucket)
-    private int opens;
+    private int opens;        // open events in the hour, repeat opens included
+    private int uniqueOpens;  // recipients whose first open was in the hour
     private int clicks;
     private int unsubscribes;
 }
