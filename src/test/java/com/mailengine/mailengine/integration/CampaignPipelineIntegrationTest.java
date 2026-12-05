@@ -568,7 +568,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
     }
 
     @Test
-    void overviewCountsOpenersOnceAndAdjustsForApplesProxy() throws Exception {
+    void overviewCountsOpenersAndClickersOnceAndAdjustsForApplesProxy() throws Exception {
         long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
                 + "values ('Adjusted', 'S', 'F', 'f@example.test', 'sent', 4) returning id", Long.class);
         long proxyOnly = recipient("proxy").getId();
@@ -579,6 +579,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         jdbc.update(event, campaign, proxyOnly, "open", true);
         jdbc.update(event, campaign, proxyThenClick, "open", true);
         jdbc.update(event, campaign, proxyThenClick, "click", false);
+        jdbc.update(event, campaign, proxyThenClick, "click", false);   // a second link, or the same one again
         jdbc.update(event, campaign, realReader, "open", false);
         jdbc.update(event, campaign, realReader, "open", null);   // rows from before the flag existed
 
@@ -590,6 +591,9 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(overview.get("totalOpened").asInt()).as("every open event").isEqualTo(4);
         assertThat(overview.get("uniqueOpens").asInt()).as("the real reader opened twice").isEqualTo(3);
         assertThat(overview.get("openRate").asDouble()).isEqualTo(75.0);
+        assertThat(overview.get("totalClicked").asInt()).as("every click event").isEqualTo(2);
+        assertThat(overview.get("uniqueClicks").asInt()).isEqualTo(1);
+        assertThat(overview.get("clickRate").asDouble()).as("one clicker of four, not two clicks").isEqualTo(25.0);
         assertThat(overview.get("appleProxyOpens").asInt()).isEqualTo(2);
         assertThat(overview.get("adjustedOpens").asInt())
                 .as("the clicker and the real reader, once each; the proxy-only open doesn't count").isEqualTo(2);
