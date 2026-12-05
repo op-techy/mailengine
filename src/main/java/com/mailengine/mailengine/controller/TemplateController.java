@@ -69,7 +69,3 @@ public class TemplateController {
         return ResponseEntity.ok(Map.of("htmlContent", html, "preview", true));
     }
 }
-
-// ─── Separate controller for image uploads (different path prefix) ───────────
-
-// In a new file: UploadController.java (see output)

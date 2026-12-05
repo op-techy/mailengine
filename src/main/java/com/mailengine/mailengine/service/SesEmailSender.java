@@ -48,7 +48,11 @@ public class SesEmailSender implements EmailSender {
      * Sends a single HTML email via AWS SES.
      *
      * <p>The {@code From} header is {@code "Display Name <email@domain.com>"}, which is how most email
-     * clients display the sender.
+     * clients display the sender. It uses SendRawEmail, because SES's simple SendEmail can't carry extra headers
+     * such as List-Unsubscribe. The returned message ID lets SES webhook events be matched to the email.
+     *
+     * <p>Failures are logged and give {@code null}: content SES rejected (usually formatting or spam score), a
+     * sending domain not verified in SES, or anything else (network errors, throttling, SDK issues).
      *
      * @param toEmail     recipient address
      * @param fromName    display name (e.g. "MailEngine Team")
@@ -61,7 +65,6 @@ public class SesEmailSender implements EmailSender {
     public String send(String toEmail, String fromName, String fromEmail,
                        String subject, String htmlContent, Map<String, String> headers) {
         try {
-            // SendRawEmail, because SES's simple SendEmail can't carry extra headers (List-Unsubscribe)
             SendRawEmailRequest request = SendRawEmailRequest.builder()
                     .rawMessage(RawMessage.builder()
                             .data(SdkBytes.fromByteArray(mime(toEmail, fromName, fromEmail, subject, htmlContent, headers)))
@@ -70,19 +73,15 @@ public class SesEmailSender implements EmailSender {
 
             SendRawEmailResponse response = sesClient.sendRawEmail(request);
             log.debug("SES accepted email to {} — messageId: {}", toEmail, response.messageId());
-            // Return the SES message ID so the worker can store it for webhook matching
             return response.messageId();
 
         } catch (MessageRejectedException e) {
-            // SES rejected the message content — usually a formatting or spam-score issue
             log.error("SES rejected email to {}: {}", toEmail, e.getMessage());
             return null;
         } catch (MailFromDomainNotVerifiedException e) {
-            // The sending domain has not been verified in SES — check the console
             log.error("From domain not verified for {}: {}", fromEmail, e.getMessage());
             return null;
         } catch (Exception e) {
-            // Catch-all: network errors, throttling, SDK issues
             log.error("Unexpected SES error sending to {}: {}", toEmail, e.getMessage());
             return null;
         }

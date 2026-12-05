@@ -85,8 +85,8 @@ public class S3Service {
         return String.format("https://%s.s3.%s.amazonaws.com/%s", bucketName, region, key);
     }
 
+    /** The object key of a public URL such as {@code https://bucket.s3.region.amazonaws.com/folder/file.jpg}. */
     private String extractKeyFromUrl(String fileUrl) {
-        // Example: https://bucket.s3.region.amazonaws.com/folder/file.jpg
         String prefix = String.format("https://%s.s3.%s.amazonaws.com/", bucketName, region);
         if (fileUrl.startsWith(prefix)) {
             return fileUrl.substring(prefix.length());

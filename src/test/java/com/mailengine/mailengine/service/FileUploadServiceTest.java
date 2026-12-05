@@ -61,7 +61,7 @@ import static org.mockito.Mockito.when;
  * defect; they now guard the fix.
  */
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.LENIENT) // the in-memory store wires every repository method up front
+@MockitoSettings(strictness = Strictness.LENIENT)
 class FileUploadServiceTest {
 
     private static final long LIST_ID = 10L;
@@ -79,14 +79,19 @@ class FileUploadServiceTest {
     private FileUpload upload;
     private RecipientList list;
 
-    // In-memory "database"
     private final Map<String, Recipient> recipientsByEmail = new LinkedHashMap<>();
-    private final Set<String> memberships = new HashSet<>();   // "listId:recipientId"
+    private final Set<String> memberships = new HashSet<>();
     private final Set<String> suppressed = new HashSet<>();
     private final AtomicLong ids = new AtomicLong(100);
     /** Per-email hooks run when that recipient is saved, to simulate DB failures and races. */
     private final Map<String, Runnable> saveFailures = new HashMap<>();
 
+    /**
+     * Backs the repository mocks with an in-memory database: recipients by email, list memberships as
+     * "listId:recipientId" strings, and suppressed addresses. Saving a recipient fails like the database does when an
+     * email or name is longer than its VARCHAR(255) column. The mocks are lenient because this store wires every
+     * repository method up front.
+     */
     @BeforeEach
     void setUp() {
         service = new FileUploadService(fileUploadRepository, recipientRepository,
@@ -111,7 +116,6 @@ class FileUploadServiceTest {
             Recipient r = i.getArgument(0);
             Runnable failure = saveFailures.get(r.getEmail());
             if (failure != null) failure.run();
-            // Mirrors the DB: recipients.email / first_name / last_name are VARCHAR(255)
             for (String v : new String[]{r.getEmail(), r.getFirstName(), r.getLastName()}) {
                 if (v != null && v.length() > 255) {
                     throw new DataIntegrityViolationException("value too long for type character varying(255)");
@@ -188,9 +192,9 @@ class FileUploadServiceTest {
             assertThat(upload.getStatus()).isEqualTo(UploadStatus.failed);
         }
 
+        /** Excel's "CSV UTF-8" format adds the bytes EF BB BF at the start of the file. */
         @Test
         void acceptsUtf8BomWrittenByExcel() {
-            // Excel's "CSV UTF-8" format adds the bytes EF BB BF at the start of the file
             byte[] bom = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
             byte[] body = (HEADER + "a@x.com,Ann,Lee\n").getBytes(StandardCharsets.UTF_8);
             byte[] file = new byte[bom.length + body.length];
@@ -210,11 +214,11 @@ class FileUploadServiceTest {
     @DisplayName("CSV rows")
     class Rows {
 
+        /** A blank line, a blank email and a whitespace email are skipped; a short row with an email still imports. */
         @Test
         void blankAndShortRowsAreSkippedNotFatal() {
             importCsv(HEADER + "\n,Ann,Lee\nb@x.com\n   ,x,y\nc@x.com,Cat,Day\n");
 
-            // blank line + blank email + whitespace email are skipped; a short row with an email still imports
             assertThat(upload.getStatus()).isEqualTo(UploadStatus.completed);
             assertThat(recipientsByEmail).containsOnlyKeys("b@x.com", "c@x.com");
             assertThat(upload.getSkippedRows()).isEqualTo(3);
@@ -253,9 +257,10 @@ class FileUploadServiceTest {
             assertThat(recipientsByEmail.keySet()).containsOnly("ok@x.com");
         }
 
+        /** A 256-character email and a 256-character name don't fit the VARCHAR(255) columns. */
         @Test
         void overlongEmailOrNameIsSkippedWithoutFailingTheUpload() {
-            String tooLong = "a".repeat(250) + "@x.com"; // 256 chars > VARCHAR(255)
+            String tooLong = "a".repeat(250) + "@x.com";
             importCsv(HEADER + "first@x.com,A,B\n" + tooLong + ",C,D\nname@x.com," + "n".repeat(256)
                     + ",E\nlast@x.com,F,G\n");
 
@@ -263,9 +268,9 @@ class FileUploadServiceTest {
             assertThat(recipientsByEmail).containsOnlyKeys("first@x.com", "last@x.com");
         }
 
+        /** An unterminated quote makes the rest of the file unreadable. */
         @Test
         void listCountMatchesWhatWasImportedWhenTheFileBreaksPartway() {
-            // An unterminated quote makes the rest of the file unreadable
             importCsv(HEADER + "one@x.com,A,B\ntwo@x.com,C,D\nthree@x.com,\"Unclosed,E\nfour@x.com,G,H\n");
 
             assertThat(upload.getStatus()).isEqualTo(UploadStatus.failed);
@@ -288,9 +293,9 @@ class FileUploadServiceTest {
             assertThat(list.getRecipientCount()).isEqualTo(2);
         }
 
+        /** Between our lookup and our insert, a parallel import inserts the same address. */
         @Test
         void addressCreatedConcurrentlyByAnotherImportIsReusedNotFatal() {
-            // Between our lookup and our insert, a parallel import inserts the same address
             saveFailures.put("race@x.com", () -> {
                 existingRecipient("race@x.com", RecipientStatus.active);
                 throw new DataIntegrityViolationException("duplicate key value violates unique constraint");
@@ -378,6 +383,7 @@ class FileUploadServiceTest {
     @DisplayName("Excel")
     class Excel {
 
+        /** The second row's first name is a numeric cell. */
         @Test
         void xlsxImportsRowsAndTreatsNumbersAsText() throws IOException {
             byte[] file = xlsx(sheet -> {
@@ -385,7 +391,7 @@ class FileUploadServiceTest {
                 row(sheet, 1, "a@x.com", "Ann", "Lee");
                 Row r = sheet.createRow(2);
                 r.createCell(0).setCellValue("b@x.com");
-                r.createCell(1).setCellValue(123);   // numeric cell
+                r.createCell(1).setCellValue(123);
                 r.createCell(2).setCellValue("Ray");
             });
 
@@ -407,12 +413,12 @@ class FileUploadServiceTest {
             assertResult(UploadStatus.completed, 1, 1, 0, 0);
         }
 
+        /** Row 2 is never created; row 3 exists but has an empty email cell. */
         @Test
         void physicallyMissingRowsAreIgnoredButEmptyCellsAreSkipped() throws IOException {
             byte[] file = xlsx(sheet -> {
                 row(sheet, 0, "email", "first_name", "last_name");
                 row(sheet, 1, "a@x.com", "Ann", "Lee");
-                // row 2 never created
                 row(sheet, 3, "", "No", "Email");
                 row(sheet, 4, "b@x.com", "Bob", "Ray");
             });
@@ -466,6 +472,7 @@ class FileUploadServiceTest {
             assertThat(recipientsByEmail).isEmpty();
         }
 
+        /** Excel stores a formula's last result alongside it; POI does the same when it evaluates the formula. */
         @Test
         void formulaWithCachedResultImportsTheResult() throws IOException {
             byte[] file = xlsx(sheet -> {
@@ -475,7 +482,6 @@ class FileUploadServiceTest {
                 r.createCell(1).setCellValue("Ann");
                 r.createCell(2).setCellValue("Lee");
                 r.createCell(3).setCellValue("ann");
-                // Excel stores a formula's last result alongside it; POI does the same when evaluated
                 sheet.getWorkbook().getCreationHelper().createFormulaEvaluator().evaluateFormulaCell(r.getCell(0));
             });
 

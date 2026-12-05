@@ -38,6 +38,10 @@ public class MockEmailSender implements EmailSender {
     /**
      * Logs email details to the console and returns a fake message ID.
      *
+     * <p>The log includes the email's readable text and links, so a developer can use what it carries (an
+     * invite's temporary password, a reset link) without a mail server. Development only: never run with
+     * mock-email where real people get emails.
+     *
      * @return a fake message ID prefixed with "mock-" so you can distinguish
      *         it from real SES/SMTP message IDs in the database
      */
@@ -50,14 +54,10 @@ public class MockEmailSender implements EmailSender {
         log.info("Subject: {}", subject);
         headers.forEach((name, value) -> log.info("{}: {}", name, value));
         log.info("HTML Length: {} characters", htmlContent.length());
-        // The readable text and the links, so a developer can use what the email carries (an invite's
-        // temporary password, a reset link) without a mail server. Development only: never run with
-        // mock-email where real people get emails.
         log.info("Text: {}", textOf(htmlContent));
         List<String> links = linksOf(htmlContent);
         if (!links.isEmpty()) log.info("Links: {}", String.join("  ", links));
         log.info("======================================");
-        // Return a unique fake message ID so the worker can store it on the queue row
         return "mock-" + UUID.randomUUID();
     }
 

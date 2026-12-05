@@ -141,13 +141,14 @@ class ColumnMappingIntegrationTest extends PostgresIntegrationSupport {
 
     // ── helpers ─────────────────────────────────────────────────────────────
 
+    /** Uploads a file and waits for its import, which runs on the import pool, to finish. */
     private long upload(String name, byte[] content, String type) throws Exception {
         String body = mvc.perform(multipart("/api/recipient-lists/{id}/upload", listId)
                         .file(new MockMultipartFile("file", name, type, content)).with(authentication(ADMIN)))
                 .andReturn().getResponse().getContentAsString();
         long id = json.readTree(body).get("uploadId").asLong();
         for (int i = 0; i < 100 && "processing".equals(status(id).get("status").asText()); i++) {
-            Thread.sleep(100);   // imports run on the import pool
+            Thread.sleep(100);
         }
         return id;
     }

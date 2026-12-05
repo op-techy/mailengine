@@ -44,6 +44,10 @@ public class RecipientController {
         return ResponseEntity.ok(recipientService.getRecipients(listId, search, pageable));
     }
 
+    /**
+     * Starts importing a CSV or Excel file into the list, in the background. Answers 503 when the import pool and
+     * its queue are full, rather than piling up files in memory.
+     */
     @PostMapping("/{listId}/upload")
     public ResponseEntity<Map<String, Object>> uploadFile(
             @PathVariable Long listId,
@@ -67,7 +71,6 @@ public class RecipientController {
         try {
             fileUploadService.processImport(upload.getId(), fileContent, file.getOriginalFilename(), listId);
         } catch (TaskRejectedException busy) {
-            // The import pool and its queue are full: refuse rather than pile up files in memory
             upload.setStatus(UploadStatus.failed);
             fileUploadRepository.save(upload);
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(

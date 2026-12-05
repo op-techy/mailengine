@@ -10,17 +10,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 
+/**
+ * Campaign jobs. The counters are incremented with a single UPDATE each, so concurrent sends can't lose counts.
+ * Those updates are {@code @Transactional} because a {@code @Modifying} query only runs inside a transaction.
+ */
 @Repository
 public interface CampaignJobRepository extends JpaRepository<CampaignJob, Long> {
 
-    // Fetch the job for a specific campaign
     Optional<CampaignJob> findByCampaignId(Long campaignId);
 
-    // Atomically increments sentCount after each successful batch.
-    // @Transactional is required here because @Modifying queries are
-    // update/delete operations — the database refuses to run them without
-    // an active transaction. Think of it like needing a signed receipt
-    // before the warehouse will let you update the inventory count.
     @Transactional
     @Modifying
     @Query("""
@@ -30,7 +28,6 @@ public interface CampaignJobRepository extends JpaRepository<CampaignJob, Long> 
     """)
     void incrementSentCount(@Param("campaignId") Long campaignId, @Param("count") int count);
 
-    // Same reasoning as above — atomically increments failedCount
     @Transactional
     @Modifying
     @Query("""
@@ -40,7 +37,7 @@ public interface CampaignJobRepository extends JpaRepository<CampaignJob, Long> 
     """)
     void incrementFailedCount(@Param("campaignId") Long campaignId, @Param("count") int count);
 
-    // Atomically increments skippedCount: emails not sent because the recipient opted out after queueing
+    /** Emails not sent because the recipient opted out after they were queued. */
     @Transactional
     @Modifying
     @Query("""

@@ -42,9 +42,10 @@ class SesWebhookControllerTest {
         when(verifier.verifySignature(anyString())).thenReturn(true);
     }
 
+    /** The allowed topics setting is trimmed and blank entries are ignored. */
     @Test
     void notificationFromAnAllowedTopicIsHandled() throws Exception {
-        allow(" " + OURS + " ", "");   // trimmed, blanks ignored
+        allow(" " + OURS + " ", "");
 
         assertThat(postFrom(OURS)).isEqualTo(200);
         verify(sesEventService).handle(any());

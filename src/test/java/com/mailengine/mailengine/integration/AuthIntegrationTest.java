@@ -38,6 +38,7 @@ class AuthIntegrationTest extends PostgresIntegrationSupport {
                 .andExpect(jsonPath("$.mustChangePassword").value(true));
     }
 
+    /** Once the account is locked, even the right password is refused. */
     @Test
     void wrongPasswordsAreCountedAndTheFifthLocksTheAccount() throws Exception {
         String email = "lockout@example.test";
@@ -55,7 +56,6 @@ class AuthIntegrationTest extends PostgresIntegrationSupport {
         assertThat(attempts).isEqualTo(5);
         assertThat(lockedUntil).as("account is locked after 5 wrong passwords").isNotNull();
 
-        // Even the right password is refused while locked
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginBody(email, "Right-pass-1")))
                 .andExpect(status().isUnauthorized())

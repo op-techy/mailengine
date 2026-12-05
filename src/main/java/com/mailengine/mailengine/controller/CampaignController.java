@@ -35,8 +35,7 @@ public class CampaignController {
     // CRUD
     // ─────────────────────────────────────────────────────────────
 
-    // Returns a paginated list of campaigns, optionally filtered by status
-    // GET /api/campaigns?status=sent&page=0&size=20
+    /** A page of campaigns, newest first, optionally filtered by status. */
     @GetMapping
     public ResponseEntity<Page<CampaignResponse>> getCampaigns(
             @RequestParam(required = false) CampaignStatus status,
@@ -47,15 +46,12 @@ public class CampaignController {
         return ResponseEntity.ok(campaignService.getCampaigns(status, pageable));
     }
 
-    // Returns the full details of a single campaign including stats
-    // GET /api/campaigns/{id}
     @GetMapping("/{id}")
     public ResponseEntity<CampaignResponse> getCampaignById(@PathVariable Long id) {
         return ResponseEntity.ok(campaignService.getCampaignById(id));
     }
 
-    // Creates a new campaign with status DRAFT
-    // POST /api/campaigns
+    /** Creates a campaign as a draft. */
     @PostMapping
     public ResponseEntity<CampaignResponse> createCampaign(
             @Valid @RequestBody CampaignRequest request
@@ -64,8 +60,6 @@ public class CampaignController {
                 .body(campaignService.createCampaign(request));
     }
 
-    // Updates an existing draft campaign
-    // PUT /api/campaigns/{id}
     @PutMapping("/{id}")
     public ResponseEntity<CampaignResponse> updateCampaign(
             @PathVariable Long id,
@@ -74,8 +68,6 @@ public class CampaignController {
         return ResponseEntity.ok(campaignService.updateCampaign(id, request));
     }
 
-    // Schedules a draft campaign for a future send date
-    // POST /api/campaigns/{id}/schedule
     @PostMapping("/{id}/schedule")
     public ResponseEntity<CampaignResponse> scheduleCampaign(
             @PathVariable Long id,
@@ -84,8 +76,6 @@ public class CampaignController {
         return ResponseEntity.ok(campaignService.scheduleCampaign(id, request));
     }
 
-    // Permanently deletes a draft campaign
-    // DELETE /api/campaigns/{id}
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteCampaign(@PathVariable Long id) {
         campaignService.deleteCampaign(id);
@@ -96,22 +86,20 @@ public class CampaignController {
     // SENDING
     // ─────────────────────────────────────────────────────────────
 
-    // Triggers the full send pipeline for a campaign.
-    // This personalises every email, loads them into the queue,
-    // and sets the campaign status to SENDING.
-    // The worker picks them up automatically within 3 seconds.
-    // POST /api/campaigns/{id}/send
+    /**
+     * Personalises every email, loads them into the queue and sets the campaign to sending. The worker picks
+     * them up on its next cycle, every {@code app.sending.delay-ms} (3 s by default).
+     */
     @PostMapping("/{id}/send")
     public ResponseEntity<Map<String, String>> sendCampaign(@PathVariable Long id) {
         campaignSendingService.sendCampaign(id);
         return ResponseEntity.ok(Map.of("message", "Campaign is being sent"));
     }
 
-    // Sends a preview email to one or more test addresses.
-    // Merge tags show as placeholders like [First Name].
-    // Does NOT affect campaign status or the queue.
-    // POST /api/campaigns/{id}/test
-    // Body: { "testEmails": ["you@example.com"] }
+    /**
+     * Sends a preview to one or more test addresses, with merge tags shown as placeholders like [First Name].
+     * The campaign's status and the queue are not touched.
+     */
     @PostMapping("/{id}/test")
     public ResponseEntity<Map<String, String>> sendTestEmail(
             @PathVariable Long id,
@@ -125,9 +113,7 @@ public class CampaignController {
     // JOB STATUS
     // ─────────────────────────────────────────────────────────────
 
-    // Returns live sending progress — frontend polls this every 3-5s
-    // while the campaign is sending to update the progress bar.
-    // GET /api/campaigns/{id}/job-status
+    /** Live sending progress, which the frontend polls every few seconds to update its progress bar. */
     @GetMapping("/{id}/job-status")
     public ResponseEntity<JobStatusResponse> getJobStatus(@PathVariable Long id) {
         return ResponseEntity.ok(campaignSendingService.getJobStatus(id));
@@ -137,16 +123,14 @@ public class CampaignController {
     // PAUSE AND RESUME
     // ─────────────────────────────────────────────────────────────
 
-    // Pauses a sending campaign — the worker stops after its current batch
-    // POST /api/campaigns/{id}/pause
+    /** Pauses a sending campaign. The worker checks before every email, so it stops mid-batch. */
     @PostMapping("/{id}/pause")
     public ResponseEntity<Map<String, String>> pauseCampaign(@PathVariable Long id) {
         campaignSendingService.pauseCampaign(id);
         return ResponseEntity.ok(Map.of("message", "Sending paused"));
     }
 
-    // Resumes a paused campaign — the worker picks up remaining emails
-    // POST /api/campaigns/{id}/resume
+    /** Resumes a paused campaign: the worker picks up the emails it hasn't sent. */
     @PostMapping("/{id}/resume")
     public ResponseEntity<Map<String, String>> resumeCampaign(@PathVariable Long id) {
         campaignSendingService.resumeCampaign(id);
@@ -157,8 +141,7 @@ public class CampaignController {
     // INNER DTO
     // ─────────────────────────────────────────────────────────────
 
-    // Request body for the test send endpoint.
-    // A Java record keeps it concise — no need for a separate file.
+    /** Request body for the test send endpoint. */
     record TestEmailRequest(
             @NotEmpty List<@NotBlank @Email String> testEmails
     ) {}

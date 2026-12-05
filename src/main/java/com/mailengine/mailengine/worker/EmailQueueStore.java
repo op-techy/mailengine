@@ -69,13 +69,13 @@ public class EmailQueueStore {
 
     /**
      * Whether the email may still go out. Eligibility was checked when the campaign was queued, but a long send
-     * can run for hours: anyone who unsubscribed, bounced or complained since then must not get it.
+     * can run for hours: anyone who unsubscribed, bounced or complained since then must not get it. The claimed
+     * entity is detached, so the recipient's status is read again.
      */
     @Transactional(readOnly = true)
     public boolean stillEligible(EmailQueue queued) {
         if (suppressionService.isSuppressed(queued.getToEmail())) return false;
         if (queued.getRecipient() == null) return true;
-        // The claimed entity is detached: read the recipient's status as it is now
         return recipientRepository.findById(queued.getRecipient().getId())
                 .map(r -> r.getStatus() == RecipientStatus.active)
                 .orElse(false);
@@ -91,12 +91,13 @@ public class EmailQueueStore {
         });
     }
 
+    /** Records a sent email. Its message ID matches later SES bounce, complaint and delivery webhooks to it. */
     @Transactional
     public void markSent(Long queueId, String messageId) {
         emailQueueRepository.findById(queueId).ifPresent(entry -> {
             entry.setStatus(QueueStatus.sent);
             entry.setSentAt(Instant.now());
-            entry.setMessageId(messageId);   // matches later SES bounce/complaint/delivery webhooks to this email
+            entry.setMessageId(messageId);
             entry.setLockedUntil(null);
         });
     }
@@ -134,7 +135,8 @@ public class EmailQueueStore {
 
     /**
      * Adds one batch's results to the campaign's job and campaign counters (atomic SQL increments, safe with
-     * several workers), then finishes the campaign if none of its emails is waiting or in flight any more.
+     * several workers), then finishes the campaign if none of its emails is waiting or in flight any more. A job
+     * that is paused or cancelled is left alone.
      */
     @Transactional
     public void recordProgress(Long campaignId, int sent, int failed, int skipped) {
@@ -150,7 +152,7 @@ public class EmailQueueStore {
         if (open > 0) return;
 
         campaignJobRepository.findByCampaignId(campaignId).ifPresent(job -> {
-            if (job.getStatus() != JobStatus.processing) return;   // paused or cancelled: leave it alone
+            if (job.getStatus() != JobStatus.processing) return;
             job.setStatus(JobStatus.completed);
             job.setCompletedAt(Instant.now());
             boolean anySent = job.getSentCount() != null && job.getSentCount() > 0;

@@ -50,7 +50,6 @@ public class CampaignService {
         applyRequest(campaign, request);
         campaign.setStatus(CampaignStatus.draft);
 
-        // Set template
         if (request.getTemplateId() != null) {
             Template template = templateRepository.findById(request.getTemplateId())
                     .orElseThrow(() -> new ResourceNotFoundException("Template not found"));
@@ -59,7 +58,6 @@ public class CampaignService {
 
         campaign = campaignRepository.save(campaign);
 
-        // Associate recipient lists
         if (request.getRecipientListIds() != null && !request.getRecipientListIds().isEmpty()) {
             Set<CampaignRecipientList> associations = new HashSet<>();
             for (Long listId : request.getRecipientListIds()) {
@@ -68,13 +66,11 @@ public class CampaignService {
 
                 CampaignRecipientList crl = new CampaignRecipientList();
 
-                // Manually build and set the embedded ID
                 CampaignRecipientListId crlId = new CampaignRecipientListId();
                 crlId.setCampaignId(campaign.getId());
                 crlId.setRecipientListId(list.getId());
                 crl.setId(crlId);
 
-                // Also set the relationships for consistency
                 crl.setCampaign(campaign);
                 crl.setRecipientList(list);
 
@@ -94,7 +90,6 @@ public class CampaignService {
         }
         applyRequest(campaign, request);
 
-        // Update template if provided
         if (request.getTemplateId() != null) {
             Template template = templateRepository.findById(request.getTemplateId())
                     .orElseThrow(() -> new ResourceNotFoundException("Template not found"));

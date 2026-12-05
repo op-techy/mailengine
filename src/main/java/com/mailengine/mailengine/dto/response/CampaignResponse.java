@@ -18,8 +18,9 @@ import java.time.Instant;
  * We never return the raw entity directly to the frontend — the DTO gives us
  * control over exactly what data is exposed and in what shape.
  *
- * @Builder allows the service to construct this cleanly:
- *   CampaignResponse.builder().id(campaign.getId()).name(campaign.getName())...build()
+ * <p>{@code scheduledAt} is set only while the campaign is scheduled, and {@code sentAt} once it has started
+ * sending. The {@code total...} counters are kept up to date by the sending worker and the SES webhook handler,
+ * and power the stats on the campaign detail and analytics pages.
  */
 @Getter
 @Setter
@@ -32,19 +33,14 @@ public class CampaignResponse {
     private String fromName;
     private String fromEmail;
 
-    // Current lifecycle state: draft, scheduled, sending, sent, failed, cancelled
     private CampaignStatus status;
 
-    // Only present when the campaign is scheduled — null for draft/sent campaigns
     private Instant scheduledAt;
     private String timezone;
 
-    // Populated once the campaign has started sending
     private Instant sentAt;
     private Instant createdAt;
 
-    // Running counters updated by the sending worker and the SES webhook handler.
-    // These power the stats shown on the campaign detail and analytics pages.
     private Integer totalRecipients;
     private Integer totalSent;
     private Integer totalDelivered;

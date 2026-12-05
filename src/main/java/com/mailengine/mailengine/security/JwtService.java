@@ -74,21 +74,22 @@ public class JwtService {
      * Generates a signed JWT for the given user.
      *
      * <p>The user's ID is stored as the JWT subject so we can look them up quickly
-     * on every authenticated request without querying by email.
+     * on every authenticated request without querying by email. The token also carries the role's ordinal
+     * ({@code rid}), the email address for the frontend, and the token version, and is signed with HMAC-SHA256.
      *
      * @param user the authenticated user for whom to generate a token
      * @return a compact, URL-safe JWT string
      */
     public String generateToken(User user) {
         return Jwts.builder()
-                .subject(user.getId().toString())         // Who this token belongs to
-                .claim("rid", user.getRole().ordinal())     // Embedded role for future role-based access
-                .claim("email", user.getEmail())          // Convenience claim for the frontend
+                .subject(user.getId().toString())
+                .claim("rid", user.getRole().ordinal())
+                .claim("email", user.getEmail())
                 .claim(VERSION_CLAIM, user.getTokenVersion() == null ? 0 : user.getTokenVersion())
-                .issuedAt(new Date())                     // When it was created
-                .expiration(new Date(System.currentTimeMillis() + expirationMs)) // When it expires
-                .signWith(getSigningKey())                // Sign with HMAC-SHA256
-                .compact();                              // Produce the compact JWT string
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + expirationMs))
+                .signWith(getSigningKey())
+                .compact();
     }
 
     /**
@@ -98,21 +99,22 @@ public class JwtService {
      *
      * @param token a valid, signed JWT string
      * @return the user ID as a String (parse to Long before database lookup)
+     * @throws JwtException if the token is invalid or expired
      */
     public String extractUserId(String token) {
         return Jwts.parser()
-                .verifyWith(getSigningKey()) // Use the same key to verify the signature
+                .verifyWith(getSigningKey())
                 .build()
-                .parseSignedClaims(token)   // Throws JwtException if invalid or expired
+                .parseSignedClaims(token)
                 .getPayload()
-                .getSubject();              // Returns the user ID stored in the "sub" claim
+                .getSubject();
     }
 
     /**
      * Validates a JWT by attempting to parse it with the signing key.
      *
-     * <p>Returns {@code false} (rather than throwing) so the caller can
-     * silently reject bad tokens without crashing.
+     * <p>Returns {@code false} (rather than throwing) for expired, malformed, tampered, unsigned or
+     * wrongly-signed tokens, so the caller can silently reject them without crashing.
      *
      * @param token the JWT string to validate
      * @return {@code true} if the token is syntactically valid and not expired;
@@ -129,7 +131,6 @@ public class JwtService {
                     .parseSignedClaims(token);
             return true;
         } catch (JwtException | IllegalArgumentException e) {
-            // Covers expired, malformed, tampered, unsigned or wrongly-signed tokens
             return false;
         }
     }

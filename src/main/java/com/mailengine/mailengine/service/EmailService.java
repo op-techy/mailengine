@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 public class EmailService {
 
     @Autowired
-    private EmailSender emailSender;   // CompositeEmailSender will be injected
+    private EmailSender emailSender;
 
     @Value("${aws.from-email}")
     private String fromAddress;

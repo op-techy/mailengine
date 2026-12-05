@@ -36,14 +36,23 @@ public class AnalyticsService {
     // ─────────────────────────────────────────────────────────────────────────────
 
     /**
-     * Returns high‑level statistics for a given campaign.
+     * Returns high-level statistics for a given campaign.
+     *
+     * <p>Rates count people, not events: someone who opens, clicks or unsubscribes three times counts once, so
+     * no rate can pass 100%. Bounces and deliveries count recipients too, because a transient bounce is often
+     * followed by a permanent one for the same email, and SNS may deliver a notification twice. Without any
+     * delivery events, delivered falls back to sent minus bounced recipients.
+     *
+     * <p>Apple Mail Privacy Protection fetches every image, the tracking pixel included, whether or not anyone
+     * reads the email, so those opens prove nothing. For the adjusted open rate a recipient counts as a real
+     * opener after an open from anywhere else, or after any click (a click needs a person, even if Apple fetched
+     * the images first).
      */
     @Cacheable(CacheConfig.OVERVIEW)
     public CampaignAnalyticsOverview getCampaignOverview(Long campaignId) {
         Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResourceNotFoundException("Campaign not found"));
 
-        // Get aggregated counts from tracking_events
         String jpql = """
                 SELECT
                     te.eventType,
@@ -69,9 +78,6 @@ public class AnalyticsService {
             }
         }
 
-        // Apple Mail Privacy Protection fetches every image, the tracking pixel included, whether or not anyone
-        // reads the email, so those opens prove nothing. A recipient counts as a real opener after an open from
-        // anywhere else, or after any click (a click needs a person, even if Apple fetched the images first).
         Tuple openers = (Tuple) entityManager.createNativeQuery("""
                 SELECT
                     COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'open') AS unique_opens,
@@ -92,20 +98,15 @@ public class AnalyticsService {
         int uniqueOpens = openers.get("unique_opens", Number.class).intValue();
         int uniqueClicks = openers.get("unique_clicks", Number.class).intValue();
         int uniqueUnsubscribes = openers.get("unique_unsubscribes", Number.class).intValue();
-        // A transient bounce is often followed by a permanent one for the same email, and SNS may deliver a
-        // notification twice: count bounced recipients, not bounce events
         int uniqueBounces = openers.get("unique_bounces", Number.class).intValue();
-        // SNS may deliver a delivery notification twice too: count delivered recipients
         int uniqueDeliveries = openers.get("unique_deliveries", Number.class).intValue();
         int appleProxyOpens = openers.get("apple_proxy_opens", Number.class).intValue();
         int adjustedOpens = openers.get("adjusted_opens", Number.class).intValue();
 
         int totalSent = campaign.getTotalSent() != null ? campaign.getTotalSent() : 0;
         int totalRecipients = campaign.getTotalRecipients() != null ? campaign.getTotalRecipients() : 0;
-        int delivered = uniqueDeliveries > 0 ? uniqueDeliveries : Math.max(0, totalSent - uniqueBounces); // fallback
+        int delivered = uniqueDeliveries > 0 ? uniqueDeliveries : Math.max(0, totalSent - uniqueBounces);
 
-        // People, not events: someone who opens, clicks or unsubscribes three times counts once, so the rates
-        // can't pass 100%
         double openRate = delivered > 0 ? (uniqueOpens * 100.0) / delivered : 0.0;
         double adjustedOpenRate = delivered > 0 ? (adjustedOpens * 100.0) / delivered : 0.0;
         double clickRate = delivered > 0 ? (uniqueClicks * 100.0) / delivered : 0.0;
@@ -331,7 +332,7 @@ public class AnalyticsService {
     // ─────────────────────────────────────────────────────────────────────────────
 
     /**
-     * Returns opens and clicks aggregated by country and city.
+     * Returns opens and clicks aggregated by country and city. {@code countryName} is not filled in yet.
      */
     @Cacheable(CacheConfig.GEOGRAPHY)
     public List<GeographyDataPoint> getGeographyData(Long campaignId) {
@@ -356,7 +357,7 @@ public class AnalyticsService {
         return tuples.stream()
                 .map(t -> GeographyDataPoint.builder()
                         .countryCode(t.get("geo_country", String.class))
-                        .countryName(null) // We'll map later if needed
+                        .countryName(null)
                         .city(t.get("geo_city", String.class))
                         .opens(t.get("opens", Long.class).intValue())
                         .clicks(t.get("clicks", Long.class).intValue())

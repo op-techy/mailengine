@@ -12,6 +12,13 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.Instant;
 
+/**
+ * One personalised email waiting to be sent, or already sent, for a campaign.
+ *
+ * <p>The pixel, click and unsubscribe tokens identify this email when its tracking links are hit.
+ * {@code messageId} is the provider's message ID, stored after a successful send so SES webhooks can be matched
+ * to this email.
+ */
 @Getter
 @Setter
 @Entity
@@ -77,7 +84,6 @@ public class EmailQueue {
     @Column(name = "sent_at")
     private Instant sentAt;
 
-    // Tracking tokens
     @Column(name = "pixel_token", unique = true)
     private String pixelToken;
 
@@ -87,7 +93,6 @@ public class EmailQueue {
     @Column(name = "unsub_token", unique = true)
     private String unsubToken;
 
-    // NEW: SES message ID returned after successful send
     @Column(name = "message_id")
     private String messageId;
 }

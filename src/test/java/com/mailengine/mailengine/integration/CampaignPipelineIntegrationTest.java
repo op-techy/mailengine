@@ -42,7 +42,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
 
-    @MockitoBean CompositeEmailSender emailSender;   // the @Primary EmailSender
+    @MockitoBean CompositeEmailSender emailSender;
     @MockitoBean SnsMessageVerifier snsMessageVerifier;
 
     @Autowired MockMvc mvc;
@@ -59,9 +59,9 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
 
     private final AtomicInteger messageIds = new AtomicInteger();
 
+    /** Each test starts with an empty outbox, so the worker only ever sees this test's emails. */
     @BeforeEach
     void cleanQueueAndAcceptEveryEmail() {
-        // Each test starts with an empty outbox, so the worker only ever sees this test's emails
         jdbc.update("delete from email_queue");
         jdbc.update("update campaign_jobs set status = 'completed' where status in ('processing', 'paused')");
         when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap()))
@@ -104,12 +104,13 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .containsEntry("failed_count", 0);
     }
 
+    /** One batch of up to 20 holds the emails of both campaigns. */
     @Test
     void emailsOfTwoCampaignsInOneBatchAreCountedForTheirOwnCampaign() {
         long a = sentCampaign(2);
         long b = sentCampaign(3);
 
-        worker.processEmailBatch();   // one batch of up to 20 holds all five emails
+        worker.processEmailBatch();
 
         assertThat(job(a)).containsEntry("sent_count", 2).containsEntry("status", "completed");
         assertThat(job(b)).containsEntry("sent_count", 3).containsEntry("status", "completed");
@@ -117,12 +118,13 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(campaignStatus(b)).isEqualTo("sent");
     }
 
+    /** The user clicks Pause while the worker is sending the second email. */
     @Test
     void pausingMidBatchLeavesNoEmailStuckAndResumeSendsTheRest() {
         long id = sentCampaign(5);
         AtomicInteger calls = new AtomicInteger();
         when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenAnswer(i -> {
-            if (calls.incrementAndGet() == 2) sendingService.pauseCampaign(id);   // the user clicks Pause
+            if (calls.incrementAndGet() == 2) sendingService.pauseCampaign(id);
             return "msg-" + messageIds.incrementAndGet();
         });
 
@@ -138,9 +140,10 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(campaignStatus(id)).isEqualTo("sent");
     }
 
+    /** The paused campaign has more emails than fit in one batch. */
     @Test
     void pausedCampaignDoesNotBlockOtherCampaigns() {
-        long paused = sentCampaign(25);   // more than one batch
+        long paused = sentCampaign(25);
         sendingService.pauseCampaign(paused);
         long other = sentCampaign(2);
 
@@ -180,10 +183,12 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(campaignStatus(id)).isEqualTo("failed");
     }
 
+    /**
+     * A worker claimed the emails, then the app crashed before sending: they sit in 'sending' with an expired claim.
+     */
     @Test
     void emailsClaimedByAWorkerThatDiedAreRetriedOnceTheirClaimExpires() {
         long id = sentCampaign(2);
-        // A worker claimed these, then the app crashed before sending: they sit in 'sending' with an expired claim
         jdbc.update("update email_queue set status = 'sending', locked_until = ? where campaign_id = ?",
                 utc(Instant.now().minus(1, ChronoUnit.MINUTES)), id);
 
@@ -205,13 +210,16 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(countQueue(id, "sending")).isEqualTo(2);
     }
 
+    /**
+     * The first attempt fails, so the next is due in 2 minutes; the worker runs again straight away and must not try.
+     */
     @Test
     void failedEmailWaitsForItsRetryDelay() {
         long id = sentCampaign(1);
         when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(null);
 
-        worker.processEmailBatch();   // attempt 1 fails: retry in 2 minutes
-        worker.processEmailBatch();   // too early: must not try again
+        worker.processEmailBatch();
+        worker.processEmailBatch();
 
         assertThat(jdbc.queryForObject("select attempts from email_queue where campaign_id = ?", Integer.class, id))
                 .as("the 2-minute retry delay was skipped on servers not running in UTC")
@@ -242,6 +250,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
 
     // ── Opt-outs and recipient data ─────────────────────────────────────────
 
+    /** One-click unsubscribe from the mail client, after queueing but before the worker reaches the email. */
     @Test
     void recipientWhoUnsubscribesMidCampaignIsSkippedAndTheCampaignStillFinishes() throws Exception {
         long id = sentCampaign(3);
@@ -249,7 +258,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 "select unsub_token from email_queue where campaign_id = ? order by id limit 1", String.class, id);
         String email = jdbc.queryForObject("select to_email from email_queue where unsub_token = ?", String.class, token);
 
-        // One-click unsubscribe from the mail client, after queueing but before the worker reaches the email
         assertThat(mvc.perform(post("/track/unsubscribe/{token}", token)
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED).content("List-Unsubscribe=One-Click"))
                 .andReturn().getResponse().getStatus()).isEqualTo(200);
@@ -265,13 +273,13 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .as("an unsubscribe from the email also suppresses the address").isEqualTo("unsubscribed");
     }
 
+    /** A GET is what a link scanner does, so it must not unsubscribe anyone. */
     @Test
     void openingTheUnsubscribeLinkOnlyAsksForConfirmation() throws Exception {
         long id = sentCampaign(1);
         String token = jdbc.queryForObject("select unsub_token from email_queue where campaign_id = ?", String.class, id);
         long recipientId = jdbc.queryForObject("select recipient_id from email_queue where campaign_id = ?", Long.class, id);
 
-        // What a link scanner does: a GET must not unsubscribe anyone
         var page = mvc.perform(get("/track/unsubscribe/{token}", token)).andReturn().getResponse();
 
         assertThat(page.getStatus()).isEqualTo(200);
@@ -326,9 +334,10 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(campaignStatus(later)).as("not due yet").isEqualTo("scheduled");
     }
 
+    /** A campaign with no recipients can never be sent. */
     @Test
     void scheduledCampaignThatCannotBeSentIsMarkedFailedInsteadOfRetriedForever() {
-        long id = draftCampaign(0);   // no recipients: sending is impossible
+        long id = draftCampaign(0);
         jdbc.update("update campaigns set status = 'scheduled', scheduled_at = ? where id = ?",
                 utc(Instant.now().minus(1, ChronoUnit.MINUTES)), id);
 
@@ -460,6 +469,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(response.getContentAsString()).contains(r.getEmail(), "72.5", "high");
     }
 
+    /** The JVM runs in Africa/Lagos here: reading the UTC column in local time would shift the hour by one. */
     @Test
     void openedCampaignShowsInTheTimelineAtTheRightHour() throws Exception {
         long id = sentCampaign(1);
@@ -476,7 +486,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(points).hasSize(1);
         assertThat(points.get(0).get("opens").asInt()).isEqualTo(1);
         assertThat(points.get(0).get("uniqueOpens").asInt()).isEqualTo(1);
-        // The JVM runs in Africa/Lagos here: reading the UTC column in local time would shift the hour by one
         Instant hour = Instant.parse(points.get(0).get("period").asText());
         assertThat(hour).isIn(before.truncatedTo(ChronoUnit.HOURS), Instant.now().truncatedTo(ChronoUnit.HOURS));
     }
@@ -497,6 +506,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 recipientId)).containsEntry("campaigns_sent", 1).containsEntry("campaigns_opened", 1);
     }
 
+    /** The suppression list holds addresses lower-cased; the recipient's own spelling must still match. */
     @Test
     void sendQueuesEachEligibleAddressOnceAcrossLists() throws Exception {
         RecipientList first = listWith(0);
@@ -512,7 +522,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         upper.setFirstName("First");
         upper.setStatus(RecipientStatus.active);
         upper = recipientRepository.save(upper);
-        // the suppression list holds addresses lower-cased; the recipient's own spelling must still match
         jdbc.update("insert into suppression_list (email, reason) values (?, 'bounced')",
                 suppressed.getEmail().toLowerCase(Locale.ROOT));
 
@@ -540,13 +549,13 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .containsExactly(inBoth.getId(), lower.getId());
     }
 
+    /** MockMvc has no proxy in front, so a forged X-Forwarded-For header must simply be ignored. */
     @Test
     void openRecordsTheConnectionsIpNotAForgedForwardedHeader() throws Exception {
         long id = sentCampaign(1);
         drainQueue();
         String pixel = jdbc.queryForObject("select pixel_token from email_queue where campaign_id = ?", String.class, id);
 
-        // MockMvc has no proxy in front, so the forged header must simply be ignored
         mvc.perform(get("/track/open/{token}", pixel).header("X-Forwarded-For", "17.1.2.3"));
 
         assertThat(jdbc.queryForMap("select ip_address, is_apple_proxy from tracking_events where campaign_id = ?", id))
@@ -568,6 +577,11 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 Boolean.class, id)).isTrue();
     }
 
+    /**
+     * Four recipients: one opened only through Apple's proxy; one opened through the proxy and then clicked twice; one
+     * opened for real, again in a row from before the proxy flag existed, and confirmed the unsubscribe page twice; and
+     * one never opened.
+     */
     @Test
     void overviewCountsEachRecipientOnceAndAdjustsForApplesProxy() throws Exception {
         long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
@@ -575,16 +589,16 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         long proxyOnly = recipient("proxy").getId();
         long proxyThenClick = recipient("click").getId();
         long realReader = recipient("real").getId();
-        recipient("silent");   // delivered, never opened
+        recipient("silent");
         String event = "insert into tracking_events (campaign_id, recipient_id, event_type, is_apple_proxy) values (?, ?, ?, ?)";
         jdbc.update(event, campaign, proxyOnly, "open", true);
         jdbc.update(event, campaign, proxyThenClick, "open", true);
         jdbc.update(event, campaign, proxyThenClick, "click", false);
-        jdbc.update(event, campaign, proxyThenClick, "click", false);   // a second link, or the same one again
+        jdbc.update(event, campaign, proxyThenClick, "click", false);
         jdbc.update(event, campaign, realReader, "open", false);
-        jdbc.update(event, campaign, realReader, "open", null);   // rows from before the flag existed
+        jdbc.update(event, campaign, realReader, "open", null);
         jdbc.update(event, campaign, realReader, "unsubscribe", false);
-        jdbc.update(event, campaign, realReader, "unsubscribe", false);   // confirmed the unsubscribe page twice
+        jdbc.update(event, campaign, realReader, "unsubscribe", false);
 
         var response = mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign).with(authentication(ADMIN)))
                 .andReturn().getResponse();
@@ -606,14 +620,15 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(overview.get("adjustedOpenRate").asDouble()).isEqualTo(50.0);
     }
 
+    /** One recipient bounces twice for the same email: a transient bounce, then a permanent one. */
     @Test
     void overviewCountsABouncedRecipientOnce() throws Exception {
         long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
                 + "values ('Bounced', 'S', 'F', 'f@example.test', 'sent', 4) returning id", Long.class);
         long bounced = recipient("bounced").getId();
         String event = "insert into tracking_events (campaign_id, recipient_id, event_type) values (?, ?, 'bounce')";
-        jdbc.update(event, campaign, bounced);   // transient first...
-        jdbc.update(event, campaign, bounced);   // ...then permanent, for the same email
+        jdbc.update(event, campaign, bounced);
+        jdbc.update(event, campaign, bounced);
 
         var response = mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign).with(authentication(ADMIN)))
                 .andReturn().getResponse();
@@ -627,6 +642,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .as("without delivery events: sent minus bounced recipients, not bounce events").isEqualTo(3);
     }
 
+    /** SNS delivers one recipient's delivery notification twice. */
     @Test
     void overviewCountsADeliveredRecipientOnce() throws Exception {
         long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
@@ -635,7 +651,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         long once = recipient("once").getId();
         String event = "insert into tracking_events (campaign_id, recipient_id, event_type) values (?, ?, ?)";
         jdbc.update(event, campaign, twice, "delivery");
-        jdbc.update(event, campaign, twice, "delivery");   // SNS delivered the notification again
+        jdbc.update(event, campaign, twice, "delivery");
         jdbc.update(event, campaign, once, "delivery");
         jdbc.update(event, campaign, once, "open");
 
@@ -648,6 +664,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(overview.get("openRate").asDouble()).as("one opener of two delivered").isEqualTo(50.0);
     }
 
+    /** The early recipient opens at 10:15, again in the same hour, and again at 11:20. */
     @Test
     void timelineCountsEachOpenerOnceInTheHourOfTheirFirstOpen() throws Exception {
         long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
@@ -658,8 +675,8 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         Instant eleven = Instant.parse("2026-12-01T11:20:00Z");
         String event = "insert into tracking_events (campaign_id, recipient_id, event_type, created_at) values (?, ?, 'open', ?)";
         jdbc.update(event, campaign, early, utc(ten));
-        jdbc.update(event, campaign, early, utc(ten.plusSeconds(60)));   // again in the same hour
-        jdbc.update(event, campaign, early, utc(eleven));                // and in a later hour
+        jdbc.update(event, campaign, early, utc(ten.plusSeconds(60)));
+        jdbc.update(event, campaign, early, utc(eleven));
         jdbc.update(event, campaign, late, utc(eleven));
 
         var response = mvc.perform(get("/api/analytics/campaigns/{id}/timeline", campaign).with(authentication(ADMIN)))
@@ -676,6 +693,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(points.get(1).get("uniqueOpens").asInt()).as("only the late opener is new in this hour").isEqualTo(1);
     }
 
+    /** The early recipient clicks at 10:15, a second link in the same hour, and again at 11:20. */
     @Test
     void timelineCountsEachClickerOnceInTheHourOfTheirFirstClick() throws Exception {
         long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
@@ -687,8 +705,8 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         String event = "insert into tracking_events (campaign_id, recipient_id, event_type, created_at) values (?, ?, ?, ?)";
         jdbc.update(event, campaign, early, "open", utc(ten));
         jdbc.update(event, campaign, early, "click", utc(ten));
-        jdbc.update(event, campaign, early, "click", utc(ten.plusSeconds(60)));   // a second link, same hour
-        jdbc.update(event, campaign, early, "click", utc(eleven));                // and again later
+        jdbc.update(event, campaign, early, "click", utc(ten.plusSeconds(60)));
+        jdbc.update(event, campaign, early, "click", utc(eleven));
         jdbc.update(event, campaign, late, "click", utc(eleven));
 
         var response = mvc.perform(get("/api/analytics/campaigns/{id}/timeline", campaign).with(authentication(ADMIN)))
@@ -705,6 +723,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(points.get(1).get("uniqueOpens").asInt()).isZero();
     }
 
+    /** The early recipient confirms the unsubscribe at 10:15, again in the same hour, and again at 11:20. */
     @Test
     void timelineCountsEachUnsubscriberOnceInTheHourOfTheirFirstUnsubscribe() throws Exception {
         long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
@@ -715,8 +734,8 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         Instant eleven = Instant.parse("2026-12-01T11:20:00Z");
         String event = "insert into tracking_events (campaign_id, recipient_id, event_type, created_at) values (?, ?, 'unsubscribe', ?)";
         jdbc.update(event, campaign, early, utc(ten));
-        jdbc.update(event, campaign, early, utc(ten.plusSeconds(60)));   // confirmed twice
-        jdbc.update(event, campaign, early, utc(eleven));                // and again later
+        jdbc.update(event, campaign, early, utc(ten.plusSeconds(60)));
+        jdbc.update(event, campaign, early, utc(eleven));
         jdbc.update(event, campaign, late, utc(eleven));
 
         var response = mvc.perform(get("/api/analytics/campaigns/{id}/timeline", campaign).with(authentication(ADMIN)))
@@ -732,6 +751,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .as("only the late unsubscriber is new in this hour").isEqualTo(1);
     }
 
+    /** One recipient opens twice on their phone and later on a computer; another opens once on their phone. */
     @Test
     void deviceBreakdownCountsEachOpenerOncePerDevice() throws Exception {
         long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
@@ -740,8 +760,8 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         long mobileOnly = recipient("mobile").getId();
         String event = "insert into tracking_events (campaign_id, recipient_id, event_type, device_type) values (?, ?, 'open', ?)";
         jdbc.update(event, campaign, both, "Mobile");
-        jdbc.update(event, campaign, both, "Mobile");    // opened again on the phone
-        jdbc.update(event, campaign, both, "Desktop");   // and later on a computer
+        jdbc.update(event, campaign, both, "Mobile");
+        jdbc.update(event, campaign, both, "Desktop");
         jdbc.update(event, campaign, mobileOnly, "Mobile");
 
         var response = mvc.perform(get("/api/analytics/campaigns/{id}/devices", campaign).with(authentication(ADMIN)))

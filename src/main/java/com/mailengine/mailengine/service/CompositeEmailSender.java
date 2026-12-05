@@ -8,10 +8,14 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+/**
+ * The primary email sender outside the mock-email profile (there, {@link MockEmailSender} is primary instead).
+ * Tries Resend first (the most reliable on Railway), then SES if it was healthy at startup, then SMTP.
+ */
 @Slf4j
 @Component
 @Primary
-@Profile("!mock-email")   // in mock-email, MockEmailSender is the primary sender instead
+@Profile("!mock-email")
 @RequiredArgsConstructor
 public class CompositeEmailSender implements EmailSender {
 
@@ -31,13 +35,11 @@ public class CompositeEmailSender implements EmailSender {
     public String send(String toEmail, String fromName, String fromEmail,
                        String subject, String htmlContent, Map<String, String> headers) {
 
-        // 1. Try Resend API first (most reliable on Railway)
         String messageId = resendEmailSender.send(toEmail, fromName, fromEmail, subject, htmlContent, headers);
         if (messageId != null) {
             return messageId;
         }
 
-        // 2. Fallback to SES if healthy
         if (sesHealthy) {
             messageId = sesEmailSender.send(toEmail, fromName, fromEmail, subject, htmlContent, headers);
             if (messageId != null) {
@@ -46,7 +48,6 @@ public class CompositeEmailSender implements EmailSender {
             log.warn("SES send failed for {}, falling back to SMTP", toEmail);
         }
 
-        // 3. Final fallback to SMTP
         return smtpEmailSender.send(toEmail, fromName, fromEmail, subject, htmlContent, headers);
     }
 }

@@ -37,10 +37,11 @@ public class TemplateService {
 
     /**
      * Stores a template image in the public bucket. Only PNG, JPEG, GIF and WebP are accepted, recognised from the
-     * file's content; the stored name and content type come from that, never from what the client sent.
+     * file's content; the stored name and content type come from that, never from what the client sent. Storage
+     * is checked first: "not configured" (503) is the more useful answer than "not an image" (400).
      */
     public String uploadImage(MultipartFile file) {
-        s3Service.requireConfigured();   // "not configured" (503) beats "not an image" (400)
+        s3Service.requireConfigured();
         byte[] data;
         try {
             data = file.getBytes();
@@ -94,6 +95,10 @@ public class TemplateService {
         return toResponse(templateRepository.save(copy));
     }
 
+    /**
+     * The text of an uploaded .html or .htm file. A file containing NUL bytes is refused: those never occur in an
+     * HTML text file, so it is a binary file with an .html name.
+     */
     public String parseUploadedHtml(MultipartFile file) {
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
         if (!name.endsWith(".html") && !name.endsWith(".htm")) {
@@ -105,7 +110,6 @@ public class TemplateService {
         } catch (java.io.IOException e) {
             throw new BadRequestException("Could not read the uploaded file");
         }
-        // NUL bytes never occur in an HTML text file: this is a binary file with an .html name
         for (byte b : bytes) {
             if (b == 0) throw new BadRequestException("The uploaded file is not a text HTML file");
         }

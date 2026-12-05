@@ -96,11 +96,9 @@ public class TrackingController {
         String originalUrl = trackingService.handleClick(clickToken, request);
 
         if (originalUrl == null) {
-            // Unknown token, or a link that isn't in that email: never redirect somewhere we didn't send
             return ResponseEntity.notFound().build();
         }
 
-        // 302 Found — browser follows the Location header automatically
         return ResponseEntity.status(HttpStatus.FOUND)
                 .header("Location", originalUrl)
                 .build();
@@ -111,12 +109,12 @@ public class TrackingController {
      *
      * <p>A GET must not unsubscribe: link scanners (Outlook Safe Links, Mimecast and others) open every link
      * in an email, which would unsubscribe people who never clicked. The page's button POSTs to the same URL.
+     * The token is a UUID; anything else is dropped so it can't reach the HTML.
      *
      * <p>GET /track/unsubscribe/{unsubToken}
      */
     @GetMapping(value = "/unsubscribe/{unsubToken}", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> confirmUnsubscribe(@PathVariable String unsubToken) {
-        // The token is a UUID; anything else is dropped so it can't reach the HTML
         String action = UNSUB_TOKEN.matcher(unsubToken).matches() ? unsubToken : "";
         return ResponseEntity.ok(page("Unsubscribe?",
                 "<p>Click below to stop receiving these emails.</p>"

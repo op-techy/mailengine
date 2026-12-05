@@ -36,8 +36,6 @@ public class RecipientListController {
         ));
     }
 
-    // DELETE /api/recipient-lists/{id}
-    // Response: 204
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteList(@PathVariable Long id) {
         recipientListService.deleteList(id);

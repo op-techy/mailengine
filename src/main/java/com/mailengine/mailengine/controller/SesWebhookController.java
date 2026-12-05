@@ -91,12 +91,13 @@ public class SesWebhookController {
      *       as a nested JSON string in the {@code Message} field.</li>
      * </ul>
      *
+     * <p>Messages with an invalid signature are rejected, so nobody can spoof SES events.
+     *
      * @param request the raw HTTP request from SNS
      * @return 200 OK if processed, 400/401/500 on errors
      */
     @PostMapping("/ses")
     public ResponseEntity<String> handleSesWebhook(HttpServletRequest request) {
-        // Read the raw body — SNS sends plain JSON text
         String body;
         try (BufferedReader reader = request.getReader()) {
             StringBuilder sb = new StringBuilder();
@@ -110,7 +111,6 @@ public class SesWebhookController {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Invalid request");
         }
 
-        // Reject messages with invalid signatures to prevent spoofed webhooks
         if (!snsMessageVerifier.verifySignature(body)) {
             log.warn("SNS signature verification failed");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Invalid signature");
@@ -128,14 +128,12 @@ public class SesWebhookController {
             }
 
             if ("SubscriptionConfirmation".equals(type)) {
-                // Log the URL; in production you would programmatically visit it
                 String subscribeUrl = root.path("SubscribeURL").asText();
                 log.info("SNS Subscription Confirmation. Visit to confirm: {}", subscribeUrl);
                 return ResponseEntity.ok("Subscription confirmed");
             }
 
             if ("Notification".equals(type)) {
-                // The actual SES event is JSON-encoded inside the Message string field
                 String message = root.path("Message").asText();
                 JsonNode messageNode = objectMapper.readTree(message);
                 sesEventService.handle(messageNode);

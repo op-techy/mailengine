@@ -46,6 +46,7 @@ class GeoIpServiceTest {
         verify(reader, never()).tryCity(any());
     }
 
+    /** A host name such as example.com must not even cause a DNS lookup. */
     @Test
     void privateAndInvalidAddressesAreNotLookedUp() throws Exception {
         DatabaseReader reader = reader("GeoLite2-City");
@@ -54,7 +55,7 @@ class GeoIpServiceTest {
         for (String ip : new String[]{"127.0.0.1", "10.1.2.3", "192.168.0.9", "::1", "fe80::1", "example.com", "", null}) {
             assertThat(geo.lookup(ip)).as(String.valueOf(ip)).isNull();
         }
-        verify(reader, never()).tryCity(any());   // and no DNS lookup for a host name
+        verify(reader, never()).tryCity(any());
     }
 
     @Test

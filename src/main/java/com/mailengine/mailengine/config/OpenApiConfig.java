@@ -14,11 +14,11 @@ import java.util.List;
 @Configuration
 public class OpenApiConfig {
 
+    /** The API description, with the app's own public address as the server Swagger UI's "Try it out" calls. */
     @Bean
     public OpenAPI customOpenAPI(@Value("${app.base-url:http://localhost:8080}") String baseUrl) {
         final String securitySchemeName = "bearerAuth";
         return new OpenAPI()
-                // Swagger UI sends "Try it out" requests here: the app's own public address
                 .servers(List.of(new Server().url(baseUrl)))
                 .addSecurityItem(new SecurityRequirement().addList(securitySchemeName))
                 .components(new Components()

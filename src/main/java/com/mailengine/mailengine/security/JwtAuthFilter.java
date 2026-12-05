@@ -29,6 +29,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private final JwtService jwtService;
     private final UserRepository userRepository;
 
+    /**
+     * Authenticates the request from its Bearer token. A token is refused when it is invalid or expired, or when
+     * the user's tokens were revoked after it was issued (its version no longer matches). A user who must change
+     * their password may only call the change-password endpoint; that path is compared within the application
+     * (the URI minus the context path), so the check holds whatever the context path or servlet mapping.
+     */
     @Override
     protected void doFilterInternal(
             @NonNull HttpServletRequest request,
@@ -51,21 +57,17 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         final String jwt = authHeader.substring(7);
 
         try {
-            JwtService.TokenClaims claims = jwtService.parse(jwt);   // throws if invalid or expired
+            JwtService.TokenClaims claims = jwtService.parse(jwt);
             User user = userRepository.findById(claims.userId())
                     .orElseThrow(() -> new RuntimeException("User not found"));
 
-            // The password changed since this token was issued: it was revoked
             int currentVersion = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
             if (claims.tokenVersion() != currentVersion) {
                 sendUnauthorized(response, "Invalid or expired token");
                 return;
             }
 
-            // Enforce mustChangePwd — only allow change-password endpoint
             if (Boolean.TRUE.equals(user.getMustChangePwd())) {
-                // Path within the application = URI minus context path, so the check holds
-                // regardless of the context path or the dispatcher servlet's mapping.
                 if (!CHANGE_PASSWORD_PATH.equals(URL_PATH_HELPER.getPathWithinApplication(request))) {
                     sendForbidden(response, "Password change required before continuing");
                     return;

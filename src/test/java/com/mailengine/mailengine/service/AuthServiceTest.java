@@ -254,9 +254,10 @@ class AuthServiceTest {
             assertThat(authService.login(login("editor@example.com", PASSWORD)).mustChangePassword()).isTrue();
         }
 
+        /** Like the seeded admin: a temporary password with no expiry recorded. */
         @Test
         void temporaryPasswordWithoutExpiryLogsIn() {
-            user.setMustChangePwd(true);   // the seeded admin: no expiry recorded
+            user.setMustChangePwd(true);
             givenUserExists();
             when(jwtService.generateToken(user)).thenReturn("jwt");
 
@@ -354,6 +355,7 @@ class AuthServiceTest {
             verifyNoInteractions(passwordResetTokenRepository, emailService);
         }
 
+        /** Only the token's hash is stored, so someone who can read the database can't use the link. */
         @Test
         void knownEmailReplacesOldTokensAndMailsAOneHourToken() {
             when(userRepository.findByEmailIgnoreCase("editor@example.com")).thenReturn(Optional.of(user));
@@ -370,17 +372,17 @@ class AuthServiceTest {
             ArgumentCaptor<String> emailed = ArgumentCaptor.forClass(String.class);
             verify(emailService).sendPasswordResetEmail(eq("editor@example.com"), emailed.capture());
             assertThat(emailed.getValue()).hasSizeGreaterThanOrEqualTo(32);
-            // Only the hash is stored, so a database reader can't use the link
             assertThat(token.getToken()).isEqualTo(TokenHashing.sha256Hex(emailed.getValue()))
                     .isNotEqualTo(emailed.getValue());
         }
 
+        /** Every request gets the same answer, with no exception, even once the emails are limited. */
         @Test
         void resetEmailsToOneAddressAreLimitedWithoutChangingTheAnswer() {
             when(userRepository.findByEmailIgnoreCase("editor@example.com")).thenReturn(Optional.of(user));
 
             for (int i = 0; i < 5; i++) {
-                authService.forgotPassword(forgot("editor@example.com"));   // no exception: same answer every time
+                authService.forgotPassword(forgot("editor@example.com"));
             }
 
             verify(emailService, times(3)).sendPasswordResetEmail(eq("editor@example.com"), anyString());

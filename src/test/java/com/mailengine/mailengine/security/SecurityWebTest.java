@@ -191,9 +191,9 @@ class SecurityWebTest {
         assertThat(response.getHeader("Access-Control-Allow-Credentials")).isNull();
     }
 
+    /** snsMessageVerifier is a mock, so every signature check fails. */
     @Test
     void sesWebhookIsReachableWithoutJwtButRejectsUnsignedMessages() throws Exception {
-        // snsMessageVerifier is a mock -> verifySignature(..) returns false
         MvcResult result = mvc.perform(request(HttpMethod.POST, "/webhooks/ses")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"Type\":\"Notification\",\"Message\":\"{}\"}")).andReturn();

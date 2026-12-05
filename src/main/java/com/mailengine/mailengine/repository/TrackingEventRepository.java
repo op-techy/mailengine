@@ -11,10 +11,8 @@ import java.util.List;
 @Repository
 public interface TrackingEventRepository extends JpaRepository<TrackingEvent, Long> {
 
-    // Count all events of a specific type for a campaign (e.g. all opens)
     long countByCampaignIdAndEventType(Long campaignId, String eventType);
 
-    // Count unique recipients who triggered a specific event type
     @Query("""
         SELECT COUNT(DISTINCT t.recipient.id)
         FROM TrackingEvent t
@@ -26,6 +24,5 @@ public interface TrackingEventRepository extends JpaRepository<TrackingEvent, Lo
             @Param("eventType") String eventType
     );
 
-    // Fetch all events for a campaign of a specific type
     List<TrackingEvent> findByCampaignIdAndEventType(Long campaignId, String eventType);
 }
