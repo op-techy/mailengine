@@ -78,32 +78,36 @@ public class AnalyticsService {
                     COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'open') AS unique_opens,
                     COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'click') AS unique_clicks,
                     COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'unsubscribe') AS unique_unsubscribes,
+                    COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'bounce') AS unique_bounces,
                     COUNT(*) FILTER (WHERE event_type = 'open' AND is_apple_proxy IS TRUE) AS apple_proxy_opens,
                     COUNT(DISTINCT recipient_id) FILTER (
                         WHERE event_type = 'click'
                            OR (event_type = 'open' AND is_apple_proxy IS NOT TRUE)) AS adjusted_opens
                 FROM tracking_events
                 WHERE campaign_id = :campaignId
-                  AND event_type IN ('open', 'click', 'unsubscribe')
+                  AND event_type IN ('open', 'click', 'unsubscribe', 'bounce')
                 """, Tuple.class)
                 .setParameter("campaignId", campaignId)
                 .getSingleResult();
         int uniqueOpens = openers.get("unique_opens", Number.class).intValue();
         int uniqueClicks = openers.get("unique_clicks", Number.class).intValue();
         int uniqueUnsubscribes = openers.get("unique_unsubscribes", Number.class).intValue();
+        // A transient bounce is often followed by a permanent one for the same email, and SNS may deliver a
+        // notification twice: count bounced recipients, not bounce events
+        int uniqueBounces = openers.get("unique_bounces", Number.class).intValue();
         int appleProxyOpens = openers.get("apple_proxy_opens", Number.class).intValue();
         int adjustedOpens = openers.get("adjusted_opens", Number.class).intValue();
 
         int totalSent = campaign.getTotalSent() != null ? campaign.getTotalSent() : 0;
         int totalRecipients = campaign.getTotalRecipients() != null ? campaign.getTotalRecipients() : 0;
-        int delivered = deliveries > 0 ? deliveries : totalSent - bounces; // fallback
+        int delivered = deliveries > 0 ? deliveries : Math.max(0, totalSent - uniqueBounces); // fallback
 
         // People, not events: someone who opens, clicks or unsubscribes three times counts once, so the rates
         // can't pass 100%
         double openRate = delivered > 0 ? (uniqueOpens * 100.0) / delivered : 0.0;
         double adjustedOpenRate = delivered > 0 ? (adjustedOpens * 100.0) / delivered : 0.0;
         double clickRate = delivered > 0 ? (uniqueClicks * 100.0) / delivered : 0.0;
-        double bounceRate = totalSent > 0 ? (bounces * 100.0) / totalSent : 0.0;
+        double bounceRate = totalSent > 0 ? (uniqueBounces * 100.0) / totalSent : 0.0;
         double unsubscribeRate = delivered > 0 ? (uniqueUnsubscribes * 100.0) / delivered : 0.0;
 
         return CampaignAnalyticsOverview.builder()
@@ -113,6 +117,7 @@ public class AnalyticsService {
                 .totalSent(totalSent)
                 .totalDelivered(delivered)
                 .totalBounced(bounces)
+                .uniqueBounces(uniqueBounces)
                 .totalOpened(opens)
                 .uniqueOpens(uniqueOpens)
                 .appleProxyOpens(appleProxyOpens)

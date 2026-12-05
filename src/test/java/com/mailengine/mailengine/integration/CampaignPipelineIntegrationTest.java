@@ -605,6 +605,27 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(overview.get("adjustedOpenRate").asDouble()).isEqualTo(50.0);
     }
 
+    @Test
+    void overviewCountsABouncedRecipientOnce() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Bounced', 'S', 'F', 'f@example.test', 'sent', 4) returning id", Long.class);
+        long bounced = recipient("bounced").getId();
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type) values (?, ?, 'bounce')";
+        jdbc.update(event, campaign, bounced);   // transient first...
+        jdbc.update(event, campaign, bounced);   // ...then permanent, for the same email
+
+        var response = mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign).with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        var overview = objectMapper.readTree(response.getContentAsString());
+        assertThat(overview.get("totalBounced").asInt()).as("every bounce event").isEqualTo(2);
+        assertThat(overview.get("uniqueBounces").asInt()).isEqualTo(1);
+        assertThat(overview.get("bounceRate").asDouble()).as("one of four sent").isEqualTo(25.0);
+        assertThat(overview.get("totalDelivered").asInt())
+                .as("without delivery events: sent minus bounced recipients, not bounce events").isEqualTo(3);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private static final AtomicInteger SEQ = new AtomicInteger();
