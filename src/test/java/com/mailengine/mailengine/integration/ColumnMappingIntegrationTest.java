@@ -139,8 +139,6 @@ class ColumnMappingIntegrationTest extends PostgresIntegrationSupport {
         assertThat(map(999_999L, Map.of("E-mail", "email")).getStatus()).isEqualTo(404);
     }
 
-    // ── helpers ─────────────────────────────────────────────────────────────
-
     /** Uploads a file and waits for its import, which runs on the import pool, to finish. */
     private long upload(String name, byte[] content, String type) throws Exception {
         String body = mvc.perform(multipart("/api/recipient-lists/{id}/upload", listId)

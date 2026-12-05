@@ -29,10 +29,6 @@ public class CampaignSendingService {
     private final EmailSender emailSender;
     private final TrackingUrls trackingUrls;
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // SEND PIPELINE
-    // ─────────────────────────────────────────────────────────────────────────────
-
     @Transactional
     public void sendCampaign(Long campaignId) {
         Campaign campaign = findCampaignOrThrow(campaignId);
@@ -140,10 +136,6 @@ public class CampaignSendingService {
         campaignRepository.updateStatusIf(campaignId, CampaignStatus.scheduled, CampaignStatus.failed);
     }
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // JOB STATUS
-    // ─────────────────────────────────────────────────────────────────────────────
-
     public JobStatusResponse getJobStatus(Long campaignId) {
         CampaignJob job = campaignJobRepository.findByCampaignId(campaignId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -166,10 +158,6 @@ public class CampaignSendingService {
                 .estimatedSecondsRemaining(estimateEta(job, processed, total))
                 .build();
     }
-
-    // ─────────────────────────────────────────────────────────────────────────────
-    // PAUSE AND RESUME
-    // ─────────────────────────────────────────────────────────────────────────────
 
     @Transactional
     public void pauseCampaign(Long campaignId) {
@@ -202,10 +190,6 @@ public class CampaignSendingService {
         campaignJobRepository.save(job);
         log.info("Campaign {} resumed.", campaignId);
     }
-
-    // ─────────────────────────────────────────────────────────────────────────────
-    // PRIVATE HELPERS
-    // ─────────────────────────────────────────────────────────────────────────────
 
     /** Active, not suppressed, each address once: see {@link RecipientRepository#findEligibleForCampaign}. */
     private List<Recipient> collectEligibleRecipients(Campaign campaign) {

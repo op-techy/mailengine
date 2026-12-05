@@ -69,10 +69,6 @@ public class TrackingService {
             (byte)0x82
     };
 
-    // ————————————————————————————————————————————————————————————————————————
-    // OPEN TRACKING
-    // ————————————————————————————————————————————————————————————————————————
-
     /**
      * Processes an email open event and returns the tracking pixel PNG.
      *
@@ -117,10 +113,6 @@ public class TrackingService {
 
         return TRACKING_PIXEL;
     }
-
-    // ————————————————————————————————————————————————————————————————————————
-    // CLICK TRACKING
-    // ————————————————————————————————————————————————————————————————————————
 
     /**
      * Processes a link click event and returns the original URL to redirect to.
@@ -185,10 +177,6 @@ public class TrackingService {
         return originalUrl;
     }
 
-    // ————————————————————————————————————————————————————————————————————————
-    // UNSUBSCRIBE HANDLING
-    // ————————————————————————————————————————————————————————————————————————
-
     /**
      * Marks a recipient as unsubscribed and logs the event.
      *
@@ -225,10 +213,6 @@ public class TrackingService {
 
         return "MailEngine";
     }
-
-    // ————————————————————————————————————————————————————————————————————————
-    // PRIVATE HELPERS
-    // ————————————————————————————————————————————————————————————————————————
 
     /**
      * Populates GeoIP (country, city) and User-Agent (device, OS, email client)

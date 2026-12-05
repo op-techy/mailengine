@@ -210,8 +210,6 @@ public class FileUploadService {
         return header == null ? "" : header.replace("\uFEFF", "").trim().toLowerCase(Locale.ROOT);
     }
 
-    // ── Formats ─────────────────────────────────────────────────────────────
-
     /** A CSV file. Excel's "CSV UTF-8" starts with a byte-order mark, skipped so the first header reads "email". */
     private void doProcessCsv(ImportRun run, byte[] fileContent) {
         int offset = hasUtf8Bom(fileContent) ? 3 : 0;
@@ -288,8 +286,6 @@ public class FileUploadService {
             failed(run, e, "Excel");
         }
     }
-
-    // ── Rows ────────────────────────────────────────────────────────────────
 
     /**
      * Imports one row, or counts it as skipped (no or invalid email, a name too long, a suppressed address) or as
@@ -369,8 +365,6 @@ public class FileUploadService {
         return value != null && value.length() > MAX_FIELD_LENGTH;
     }
 
-    // ── Lifecycle ───────────────────────────────────────────────────────────
-
     private ImportRun start(Long fileUploadId, Long listId) {
         FileUpload upload = fileUploadRepository.findById(fileUploadId)
                 .orElseThrow(() -> new IllegalStateException("Upload " + fileUploadId + " not found"));
@@ -444,8 +438,7 @@ public class FileUploadService {
                 && content[0] == (byte) 0xEF && content[1] == (byte) 0xBB && content[2] == (byte) 0xBF;
     }
 
-    // ── Per-import state ────────────────────────────────────────────────────
-
+    /** The state of one import: its upload and list, the counts so far, and how the file's columns map to fields. */
     private final class ImportRun {
         final FileUpload upload;
         final RecipientList list;

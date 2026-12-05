@@ -17,7 +17,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Login against the real migrations and a real transaction manager, which mocked repositories can't show. */
+/**
+ * Login against the real migrations and a real transaction manager, which mocked repositories can't show, and
+ * changing or resetting a password, which signs the user out everywhere.
+ */
 class AuthIntegrationTest extends PostgresIntegrationSupport {
 
     @Autowired MockMvc mvc;
@@ -61,8 +64,6 @@ class AuthIntegrationTest extends PostgresIntegrationSupport {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.message").value("Account locked, try again later"));
     }
-
-    // ── Changing a password signs the user out everywhere ───────────────────
 
     @Test
     void changingThePasswordRevokesEveryEarlierTokenAndReturnsAWorkingOne() throws Exception {

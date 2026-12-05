@@ -19,10 +19,19 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * Turns exceptions into JSON error responses ({@link ErrorResponse}, or a bare message for 401).
+ *
+ * <p>Validation errors are a 400 with each invalid field's message. The application's own exceptions map to their
+ * status: unauthorized 401, not found 404, conflict 409, a feature not configured on this server 503, bad request
+ * 400. An {@code IllegalArgumentException} is also a 400, access denied a 403 and a file over the upload limit
+ * a 413. Malformed client input (an unreadable body, a parameter of the wrong type or missing, an unsupported
+ * method, an unknown path) gets its 4xx rather than falling through to the 500. A database constraint violation,
+ * such as deleting a row that is still referenced, is a 409. Anything else is a 500 with a generic message.
+ */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    // ── Validation errors ────────────────────────────────────────────────────
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex) {
         Map<String, String> errors = new HashMap<>();
@@ -34,49 +43,42 @@ public class GlobalExceptionHandler {
                         "Validation failed", errors));
     }
 
-    // ── Authentication errors (401) ──────────────────────────────────────────
     @ExceptionHandler(UnauthorizedException.class)
     public ResponseEntity<Map<String, String>> handleUnauthorized(UnauthorizedException ex) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(Map.of("message", ex.getMessage()));
     }
 
-    // ── Business-logic "not found" ───────────────────────────────────────────
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleNotFound(ResourceNotFoundException ex) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(new ErrorResponse(404, ex.getMessage(), null));
     }
 
-    // ── Business-logic "conflict" (duplicate email, etc.) ────────────────────
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ErrorResponse> handleConflict(ConflictException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new ErrorResponse(409, ex.getMessage(), null));
     }
 
-    // ── Feature whose settings are not configured on this server ─────────────
     @ExceptionHandler(NotConfiguredException.class)
     public ResponseEntity<ErrorResponse> handleNotConfigured(NotConfiguredException ex) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(new ErrorResponse(503, ex.getMessage(), null));
     }
 
-    // ── Business-logic "bad request" ─────────────────────────────────────────
     @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<ErrorResponse> handleBadRequest(BadRequestException ex) {
         return ResponseEntity.badRequest()
                 .body(new ErrorResponse(400, ex.getMessage(), null));
     }
 
-    // ── Illegal Argument ─────────────────────────────────────────────────────
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorResponse> handleIllegalArgument(IllegalArgumentException ex) {
         return ResponseEntity.badRequest()
                 .body(new ErrorResponse(400, ex.getMessage(), null));
     }
 
-    // ── Access denied ────────────────────────────────────────────────────────
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
@@ -84,14 +86,12 @@ public class GlobalExceptionHandler {
                         "You do not have permission to perform this action", null));
     }
 
-    // ── File too large ───────────────────────────────────────────────────────
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ErrorResponse> handleFileTooLarge(MaxUploadSizeExceededException ex) {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
                 .body(new ErrorResponse(413, "File exceeds the maximum allowed size (10 MB)", null));
     }
 
-    // ── Malformed client input (would otherwise hit the 500 fallback) ────────
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleUnreadable(HttpMessageNotReadableException ex) {
         return ResponseEntity.badRequest()
@@ -122,7 +122,6 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse(404, "Not found", null));
     }
 
-    // ── DB constraint violations (e.g. deleting a row still referenced) ──────
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
@@ -130,7 +129,6 @@ public class GlobalExceptionHandler {
                         "This operation conflicts with existing data", null));
     }
 
-    // ── Fallback ─────────────────────────────────────────────────────────────
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleAll(Exception ex) {
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
@@ -138,7 +136,6 @@ public class GlobalExceptionHandler {
                         "An unexpected error occurred. Please try again.", null));
     }
 
-    // ── Response body ────────────────────────────────────────────────────────
     public record ErrorResponse(int status, String message, Map<String, String> errors) {
         public Instant timestamp() { return Instant.now(); }
     }

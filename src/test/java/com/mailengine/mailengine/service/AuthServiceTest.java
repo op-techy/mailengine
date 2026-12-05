@@ -83,8 +83,6 @@ class AuthServiceTest {
         SecurityContextHolder.clearContext();
     }
 
-    // ── Login ───────────────────────────────────────────────────────────────
-
     @Nested
     class Login {
 
@@ -269,8 +267,6 @@ class AuthServiceTest {
         }
     }
 
-    // ── Change password ─────────────────────────────────────────────────────
-
     @Nested
     class ChangePassword {
 
@@ -340,8 +336,6 @@ class AuthServiceTest {
                     .isInstanceOf(UnauthorizedException.class);
         }
     }
-
-    // ── Forgot / reset password ─────────────────────────────────────────────
 
     @Nested
     class ForgotAndResetPassword {
@@ -447,8 +441,6 @@ class AuthServiceTest {
         }
     }
 
-    // ── Email verification & registration ──────────────────────────────────
-
     @Nested
     class VerificationAndRegistration {
 
@@ -490,8 +482,6 @@ class AuthServiceTest {
             verifyNoInteractions(userRepository);
         }
     }
-
-    // ── helpers ─────────────────────────────────────────────────────────────
 
     private static LoginRequest login(String email, String password) {
         return Requests.build(LoginRequest.class, Map.of("email", email, "password", password));

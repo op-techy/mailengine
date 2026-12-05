@@ -31,10 +31,6 @@ public class AnalyticsService {
     @PersistenceContext
     private EntityManager entityManager;
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // CAMPAIGN OVERVIEW
-    // ─────────────────────────────────────────────────────────────────────────────
-
     /**
      * Returns high-level statistics for a given campaign.
      *
@@ -138,10 +134,6 @@ public class AnalyticsService {
                 .build();
     }
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // TIMELINE (HOURLY BUCKETS)
-    // ─────────────────────────────────────────────────────────────────────────────
-
     /**
      * Returns opens, clicks, and unsubscribes grouped by hour.
      *
@@ -225,10 +217,6 @@ public class AnalyticsService {
         throw new IllegalStateException("Unexpected timestamp type: " + (value == null ? "null" : value.getClass()));
     }
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // LINK PERFORMANCE
-    // ─────────────────────────────────────────────────────────────────────────────
-
     /**
      * Returns click counts per unique link.
      */
@@ -269,10 +257,6 @@ public class AnalyticsService {
                 })
                 .collect(Collectors.toList());
     }
-
-    // ─────────────────────────────────────────────────────────────────────────────
-    // DEVICE BREAKDOWN
-    // ─────────────────────────────────────────────────────────────────────────────
 
     /**
      * Returns the distribution of opens and clicks by device type.
@@ -326,10 +310,6 @@ public class AnalyticsService {
                 })
                 .collect(Collectors.toList());
     }
-
-    // ─────────────────────────────────────────────────────────────────────────────
-    // GEOGRAPHY
-    // ─────────────────────────────────────────────────────────────────────────────
 
     /**
      * Returns opens and clicks aggregated by country and city. {@code countryName} is not filled in yet.

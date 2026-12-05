@@ -31,10 +31,6 @@ public class CampaignController {
     private final CampaignService campaignService;
     private final CampaignSendingService campaignSendingService;
 
-    // ─────────────────────────────────────────────────────────────
-    // CRUD
-    // ─────────────────────────────────────────────────────────────
-
     /** A page of campaigns, newest first, optionally filtered by status. */
     @GetMapping
     public ResponseEntity<Page<CampaignResponse>> getCampaigns(
@@ -82,10 +78,6 @@ public class CampaignController {
         return ResponseEntity.noContent().build();
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // SENDING
-    // ─────────────────────────────────────────────────────────────
-
     /**
      * Personalises every email, loads them into the queue and sets the campaign to sending. The worker picks
      * them up on its next cycle, every {@code app.sending.delay-ms} (3 s by default).
@@ -109,19 +101,11 @@ public class CampaignController {
         return ResponseEntity.ok(Map.of("message", "Test email sent"));
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // JOB STATUS
-    // ─────────────────────────────────────────────────────────────
-
     /** Live sending progress, which the frontend polls every few seconds to update its progress bar. */
     @GetMapping("/{id}/job-status")
     public ResponseEntity<JobStatusResponse> getJobStatus(@PathVariable Long id) {
         return ResponseEntity.ok(campaignSendingService.getJobStatus(id));
     }
-
-    // ─────────────────────────────────────────────────────────────
-    // PAUSE AND RESUME
-    // ─────────────────────────────────────────────────────────────
 
     /** Pauses a sending campaign. The worker checks before every email, so it stops mid-batch. */
     @PostMapping("/{id}/pause")
@@ -136,10 +120,6 @@ public class CampaignController {
         campaignSendingService.resumeCampaign(id);
         return ResponseEntity.ok(Map.of("message", "Sending resumed"));
     }
-
-    // ─────────────────────────────────────────────────────────────
-    // INNER DTO
-    // ─────────────────────────────────────────────────────────────
 
     /** Request body for the test send endpoint. */
     record TestEmailRequest(

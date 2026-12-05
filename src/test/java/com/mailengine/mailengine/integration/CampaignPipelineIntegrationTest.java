@@ -68,8 +68,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .thenAnswer(i -> "msg-" + messageIds.incrementAndGet());
     }
 
-    // ── Timestamps ──────────────────────────────────────────────────────────
-
     @Test
     void creationTimesAreRecorded() throws Exception {
         long templateId = template().getId();
@@ -89,8 +87,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(jdbc.queryForObject("select created_at from recipient_lists where id = ?", Instant.class, listId))
                 .isNotNull();
     }
-
-    // ── Sending and completion ──────────────────────────────────────────────
 
     @Test
     void finishedCampaignIsMarkedSentWithItsTotals() {
@@ -248,8 +244,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         }
     }
 
-    // ── Opt-outs and recipient data ─────────────────────────────────────────
-
     /** One-click unsubscribe from the mail client, after queueing but before the worker reaches the email. */
     @Test
     void recipientWhoUnsubscribesMidCampaignIsSkippedAndTheCampaignStillFinishes() throws Exception {
@@ -316,8 +310,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .doesNotContain("evil.test\">");
     }
 
-    // ── Scheduling ──────────────────────────────────────────────────────────
-
     @Test
     void scheduledCampaignIsSentWhenItsTimeComes() {
         long due = draftCampaign(2);
@@ -351,8 +343,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
     }
 
     @Autowired org.springframework.context.ApplicationContext applicationContext;
-
-    // ── SES webhook ─────────────────────────────────────────────────────────
 
     @Nested
     class SesWebhook {
@@ -434,8 +424,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         }
     }
 
-    // ── Error codes ─────────────────────────────────────────────────────────
-
     @Test
     void ruleViolationsAre409AndMissingThingsAre404NotServerErrors() throws Exception {
         long sending = sentCampaign(1);
@@ -453,8 +441,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
             throws Exception {
         return mvc.perform(request.with(authentication(ADMIN))).andReturn().getResponse().getStatus();
     }
-
-    // ── Engagement scores ───────────────────────────────────────────────────
 
     @Test
     void engagementScoresEndpointReturnsJson() throws Exception {
@@ -806,8 +792,6 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(shares).as("2 people on Mobile, 1 on Desktop; by events it would be 25 / 75")
                 .containsEntry("Mobile", 66.67).containsEntry("Desktop", 33.33);
     }
-
-    // ── helpers ─────────────────────────────────────────────────────────────
 
     private static final AtomicInteger SEQ = new AtomicInteger();
 

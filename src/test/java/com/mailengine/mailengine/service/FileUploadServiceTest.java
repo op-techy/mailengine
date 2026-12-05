@@ -139,8 +139,6 @@ class FileUploadServiceTest {
         });
     }
 
-    // ── Headers ─────────────────────────────────────────────────────────────
-
     @Nested
     @DisplayName("CSV headers")
     class Headers {
@@ -207,8 +205,6 @@ class FileUploadServiceTest {
             assertThat(recipientsByEmail).containsOnlyKeys("a@x.com");
         }
     }
-
-    // ── Row contents ────────────────────────────────────────────────────────
 
     @Nested
     @DisplayName("CSV rows")
@@ -308,8 +304,6 @@ class FileUploadServiceTest {
         }
     }
 
-    // ── Duplicates & exclusions ─────────────────────────────────────────────
-
     @Nested
     @DisplayName("Duplicates and exclusions")
     class DuplicatesAndExclusions {
@@ -376,8 +370,6 @@ class FileUploadServiceTest {
             assertThat(list.getRecipientCount()).isEqualTo(2);
         }
     }
-
-    // ── Excel ───────────────────────────────────────────────────────────────
 
     @Nested
     @DisplayName("Excel")
@@ -520,8 +512,6 @@ class FileUploadServiceTest {
         }
     }
 
-    // ── Failures outside the row loop ───────────────────────────────────────
-
     @Nested
     @DisplayName("Failures outside the rows")
     class Failures {
@@ -544,8 +534,6 @@ class FileUploadServiceTest {
             assertThat(upload.getStatus()).isEqualTo(UploadStatus.failed);
         }
     }
-
-    // ── helpers ─────────────────────────────────────────────────────────────
 
     private void importCsv(String csv) {
         upload.setStatus(UploadStatus.processing);
