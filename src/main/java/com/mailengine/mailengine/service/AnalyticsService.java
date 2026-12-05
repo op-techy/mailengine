@@ -145,8 +145,9 @@ public class AnalyticsService {
      * Returns opens, clicks, and unsubscribes grouped by hour.
      *
      * <p>{@code uniqueOpens} counts each recipient once, in the hour of their first open, so the hours add up to
-     * the overview's {@code uniqueOpens}. {@code uniqueClicks} does the same with first clicks. {@code opens} and
-     * {@code clicks} are every event in the hour.
+     * the overview's {@code uniqueOpens}. {@code uniqueClicks} and {@code uniqueUnsubscribes} do the same with
+     * first clicks and first unsubscribes. {@code opens}, {@code clicks} and {@code unsubscribes} are every event
+     * in the hour.
      */
     @Cacheable(CacheConfig.TIMELINE)
     public List<TimelineDataPoint> getTimeline(Long campaignId) {
@@ -163,11 +164,11 @@ public class AnalyticsService {
                     GROUP BY hour_bucket
                 ),
                 firsts AS (
-                    -- each recipient's first open and first click
+                    -- each recipient's first open, first click and first unsubscribe
                     SELECT event_type, DATE_TRUNC('hour', MIN(created_at)) AS hour_bucket
                     FROM tracking_events
                     WHERE campaign_id = :campaignId
-                      AND event_type IN ('open', 'click')
+                      AND event_type IN ('open', 'click', 'unsubscribe')
                       AND recipient_id IS NOT NULL
                     GROUP BY recipient_id, event_type
                 ),
@@ -175,13 +176,15 @@ public class AnalyticsService {
                     SELECT
                         hour_bucket,
                         COUNT(*) FILTER (WHERE event_type = 'open') AS unique_opens,
-                        COUNT(*) FILTER (WHERE event_type = 'click') AS unique_clicks
+                        COUNT(*) FILTER (WHERE event_type = 'click') AS unique_clicks,
+                        COUNT(*) FILTER (WHERE event_type = 'unsubscribe') AS unique_unsubs
                     FROM firsts
                     GROUP BY hour_bucket
                 )
                 SELECT e.hour_bucket, e.opens, e.clicks, e.unsubs,
                        COALESCE(n.unique_opens, 0) AS unique_opens,
-                       COALESCE(n.unique_clicks, 0) AS unique_clicks
+                       COALESCE(n.unique_clicks, 0) AS unique_clicks,
+                       COALESCE(n.unique_unsubs, 0) AS unique_unsubs
                 FROM events e
                 LEFT JOIN newcomers n ON n.hour_bucket = e.hour_bucket
                 ORDER BY e.hour_bucket
@@ -203,6 +206,7 @@ public class AnalyticsService {
                         .clicks(t.get("clicks", Long.class).intValue())
                         .uniqueClicks(t.get("unique_clicks", Number.class).intValue())
                         .unsubscribes(t.get("unsubs", Long.class).intValue())
+                        .uniqueUnsubscribes(t.get("unique_unsubs", Number.class).intValue())
                         .build();
                 })
                 .collect(Collectors.toList());

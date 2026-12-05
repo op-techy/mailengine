@@ -705,6 +705,33 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(points.get(1).get("uniqueOpens").asInt()).isZero();
     }
 
+    @Test
+    void timelineCountsEachUnsubscriberOnceInTheHourOfTheirFirstUnsubscribe() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Unsubs', 'S', 'F', 'f@example.test', 'sent', 2) returning id", Long.class);
+        long early = recipient("early").getId();
+        long late = recipient("late").getId();
+        Instant ten = Instant.parse("2026-12-01T10:15:00Z");
+        Instant eleven = Instant.parse("2026-12-01T11:20:00Z");
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type, created_at) values (?, ?, 'unsubscribe', ?)";
+        jdbc.update(event, campaign, early, utc(ten));
+        jdbc.update(event, campaign, early, utc(ten.plusSeconds(60)));   // confirmed twice
+        jdbc.update(event, campaign, early, utc(eleven));                // and again later
+        jdbc.update(event, campaign, late, utc(eleven));
+
+        var response = mvc.perform(get("/api/analytics/campaigns/{id}/timeline", campaign).with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        var points = objectMapper.readTree(response.getContentAsString());
+        assertThat(points).hasSize(2);
+        assertThat(points.get(0).get("unsubscribes").asInt()).isEqualTo(2);
+        assertThat(points.get(0).get("uniqueUnsubscribes").asInt()).isEqualTo(1);
+        assertThat(points.get(1).get("unsubscribes").asInt()).isEqualTo(2);
+        assertThat(points.get(1).get("uniqueUnsubscribes").asInt())
+                .as("only the late unsubscriber is new in this hour").isEqualTo(1);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private static final AtomicInteger SEQ = new AtomicInteger();

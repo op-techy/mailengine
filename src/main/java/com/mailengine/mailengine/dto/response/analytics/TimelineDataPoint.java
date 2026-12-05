@@ -16,5 +16,6 @@ public class TimelineDataPoint {
     private int uniqueOpens;  // recipients whose first open was in the hour
     private int clicks;       // click events in the hour, repeat clicks included
     private int uniqueClicks; // recipients whose first click was in the hour
-    private int unsubscribes;
+    private int unsubscribes;       // unsubscribe events in the hour, repeats included
+    private int uniqueUnsubscribes; // recipients whose first unsubscribe was in the hour
 }
