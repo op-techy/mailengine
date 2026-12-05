@@ -755,6 +755,36 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(byDevice.get("Mobile").get("uniqueOpens").asInt()).isEqualTo(2);
         assertThat(byDevice.get("Desktop").get("opens").asInt()).isEqualTo(1);
         assertThat(byDevice.get("Desktop").get("uniqueOpens").asInt()).as("also counted on Mobile").isEqualTo(1);
+        assertThat(byDevice.get("Mobile").get("percentage").asDouble()).as("2 of 3 people-on-devices").isEqualTo(66.67);
+        assertThat(byDevice.get("Desktop").get("percentage").asDouble()).isEqualTo(33.33);
+    }
+
+    /**
+     * One person opens five times and clicks once on Desktop, and two people engage once each on Mobile. By events
+     * Desktop would take 75%; by people Mobile takes two thirds.
+     */
+    @Test
+    void devicePercentagesAreSharesOfPeopleNotEvents() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Shares', 'S', 'F', 'f@example.test', 'sent', 3) returning id", Long.class);
+        long busy = recipient("busy").getId();
+        long a = recipient("a").getId();
+        long b = recipient("b").getId();
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type, device_type) values (?, ?, ?, ?)";
+        for (int i = 0; i < 5; i++) jdbc.update(event, campaign, busy, "open", "Desktop");
+        jdbc.update(event, campaign, busy, "click", "Desktop");
+        jdbc.update(event, campaign, a, "open", "Mobile");
+        jdbc.update(event, campaign, b, "click", "Mobile");
+
+        var response = mvc.perform(get("/api/analytics/campaigns/{id}/devices", campaign).with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        Map<String, Double> shares = new HashMap<>();
+        objectMapper.readTree(response.getContentAsString())
+                .forEach(d -> shares.put(d.get("deviceType").asText(), d.get("percentage").asDouble()));
+        assertThat(shares).as("2 people on Mobile, 1 on Desktop; by events it would be 25 / 75")
+                .containsEntry("Mobile", 66.67).containsEntry("Desktop", 33.33);
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────

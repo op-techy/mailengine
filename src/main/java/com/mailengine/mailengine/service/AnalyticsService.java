@@ -279,6 +279,10 @@ public class AnalyticsService {
      * <p>{@code uniqueOpens} is the number of recipients who opened on that device. Someone who opened on two
      * devices counts on both, so the devices can add up to more than the overview's {@code uniqueOpens}.
      * {@code opens} is every open event.
+     *
+     * <p>{@code percentage} is the device's share of people, not events: the recipients who opened or clicked on
+     * it, over the same count summed across devices, so the percentages add up to 100 (give or take rounding). Someone who used two
+     * devices counts once on each; repeat opens and clicks don't change it.
      */
     @Cacheable(CacheConfig.DEVICES)
     public List<DeviceBreakdown> getDeviceBreakdown(Long campaignId) {
@@ -287,7 +291,8 @@ public class AnalyticsService {
                     device_type,
                     COUNT(*) FILTER (WHERE event_type = 'open') AS opens,
                     COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'open') AS unique_opens,
-                    COUNT(*) FILTER (WHERE event_type = 'click') AS clicks
+                    COUNT(*) FILTER (WHERE event_type = 'click') AS clicks,
+                    COUNT(DISTINCT recipient_id) FILTER (WHERE event_type IN ('open', 'click')) AS engaged
                 FROM tracking_events
                 WHERE campaign_id = :campaignId
                   AND device_type IS NOT NULL
@@ -300,15 +305,16 @@ public class AnalyticsService {
                 .setParameter("campaignId", campaignId)
                 .getResultList();
 
-        long totalEvents = tuples.stream()
-                .mapToLong(t -> t.get("opens", Long.class) + t.get("clicks", Long.class))
+        long totalEngaged = tuples.stream()
+                .mapToLong(t -> t.get("engaged", Number.class).longValue())
                 .sum();
 
         return tuples.stream()
                 .map(t -> {
                     long opens = t.get("opens", Long.class);
                     long clicks = t.get("clicks", Long.class);
-                    double percentage = totalEvents > 0 ? ((opens + clicks) * 100.0) / totalEvents : 0.0;
+                    long engaged = t.get("engaged", Number.class).longValue();
+                    double percentage = totalEngaged > 0 ? (engaged * 100.0) / totalEngaged : 0.0;
                     return DeviceBreakdown.builder()
                             .deviceType(t.get("device_type", String.class))
                             .opens((int) opens)
