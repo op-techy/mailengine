@@ -568,7 +568,7 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
     }
 
     @Test
-    void overviewCountsOpenersAndClickersOnceAndAdjustsForApplesProxy() throws Exception {
+    void overviewCountsEachRecipientOnceAndAdjustsForApplesProxy() throws Exception {
         long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
                 + "values ('Adjusted', 'S', 'F', 'f@example.test', 'sent', 4) returning id", Long.class);
         long proxyOnly = recipient("proxy").getId();
@@ -582,6 +582,8 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         jdbc.update(event, campaign, proxyThenClick, "click", false);   // a second link, or the same one again
         jdbc.update(event, campaign, realReader, "open", false);
         jdbc.update(event, campaign, realReader, "open", null);   // rows from before the flag existed
+        jdbc.update(event, campaign, realReader, "unsubscribe", false);
+        jdbc.update(event, campaign, realReader, "unsubscribe", false);   // confirmed the unsubscribe page twice
 
         var response = mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign).with(authentication(ADMIN)))
                 .andReturn().getResponse();
@@ -594,6 +596,9 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(overview.get("totalClicked").asInt()).as("every click event").isEqualTo(2);
         assertThat(overview.get("uniqueClicks").asInt()).isEqualTo(1);
         assertThat(overview.get("clickRate").asDouble()).as("one clicker of four, not two clicks").isEqualTo(25.0);
+        assertThat(overview.get("totalUnsubscribed").asInt()).as("every unsubscribe event").isEqualTo(2);
+        assertThat(overview.get("uniqueUnsubscribes").asInt()).isEqualTo(1);
+        assertThat(overview.get("unsubscribeRate").asDouble()).isEqualTo(25.0);
         assertThat(overview.get("appleProxyOpens").asInt()).isEqualTo(2);
         assertThat(overview.get("adjustedOpens").asInt())
                 .as("the clicker and the real reader, once each; the proxy-only open doesn't count").isEqualTo(2);

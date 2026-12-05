@@ -21,11 +21,12 @@ public class CampaignAnalyticsOverview {
     private int adjustedOpens;    // recipients with a real open: one not from Apple's proxy, or a click
     private int totalClicked;     // click events, repeat clicks included
     private int uniqueClicks;     // recipients who clicked at least once
-    private int totalUnsubscribed;
+    private int totalUnsubscribed; // unsubscribe events, repeats included
+    private int uniqueUnsubscribes; // recipients who unsubscribed
     private int totalComplaints;
     private double openRate;      // uniqueOpens / delivered
     private double adjustedOpenRate; // adjustedOpens / delivered
     private double clickRate;     // uniqueClicks / delivered
     private double bounceRate;    // bounced / sent
-    private double unsubscribeRate; // unsubscribed / delivered
+    private double unsubscribeRate; // uniqueUnsubscribes / delivered
 }
