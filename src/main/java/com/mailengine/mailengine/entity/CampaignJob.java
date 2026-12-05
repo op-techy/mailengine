@@ -40,7 +40,7 @@ public class CampaignJob {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 20)
-    private JobStatus status = JobStatus.processing;
+    private JobStatus status;
 
     @ColumnDefault("0")
     @Column(name = "total_emails")
