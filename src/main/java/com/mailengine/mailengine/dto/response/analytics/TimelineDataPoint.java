@@ -14,6 +14,7 @@ public class TimelineDataPoint {
     private String period; // e.g., "2026-04-09T12:00:00Z" (hourly bucket)
     private int opens;        // open events in the hour, repeat opens included
     private int uniqueOpens;  // recipients whose first open was in the hour
-    private int clicks;
+    private int clicks;       // click events in the hour, repeat clicks included
+    private int uniqueClicks; // recipients whose first click was in the hour
     private int unsubscribes;
 }

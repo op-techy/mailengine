@@ -676,6 +676,35 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(points.get(1).get("uniqueOpens").asInt()).as("only the late opener is new in this hour").isEqualTo(1);
     }
 
+    @Test
+    void timelineCountsEachClickerOnceInTheHourOfTheirFirstClick() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Clicks', 'S', 'F', 'f@example.test', 'sent', 2) returning id", Long.class);
+        long early = recipient("early").getId();
+        long late = recipient("late").getId();
+        Instant ten = Instant.parse("2026-12-01T10:15:00Z");
+        Instant eleven = Instant.parse("2026-12-01T11:20:00Z");
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type, created_at) values (?, ?, ?, ?)";
+        jdbc.update(event, campaign, early, "open", utc(ten));
+        jdbc.update(event, campaign, early, "click", utc(ten));
+        jdbc.update(event, campaign, early, "click", utc(ten.plusSeconds(60)));   // a second link, same hour
+        jdbc.update(event, campaign, early, "click", utc(eleven));                // and again later
+        jdbc.update(event, campaign, late, "click", utc(eleven));
+
+        var response = mvc.perform(get("/api/analytics/campaigns/{id}/timeline", campaign).with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        var points = objectMapper.readTree(response.getContentAsString());
+        assertThat(points).hasSize(2);
+        assertThat(points.get(0).get("clicks").asInt()).isEqualTo(2);
+        assertThat(points.get(0).get("uniqueClicks").asInt()).isEqualTo(1);
+        assertThat(points.get(0).get("uniqueOpens").asInt()).as("clicks don't count as opens here").isEqualTo(1);
+        assertThat(points.get(1).get("clicks").asInt()).isEqualTo(2);
+        assertThat(points.get(1).get("uniqueClicks").asInt()).as("only the late clicker is new in this hour").isEqualTo(1);
+        assertThat(points.get(1).get("uniqueOpens").asInt()).isZero();
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private static final AtomicInteger SEQ = new AtomicInteger();
