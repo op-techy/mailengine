@@ -143,20 +143,39 @@ public class AnalyticsService {
 
     /**
      * Returns opens, clicks, and unsubscribes grouped by hour.
+     *
+     * <p>{@code uniqueOpens} counts each recipient once, in the hour of their first open, so the hours add up to
+     * the overview's {@code uniqueOpens}. {@code opens} is every open event in the hour.
      */
     @Cacheable(CacheConfig.TIMELINE)
     public List<TimelineDataPoint> getTimeline(Long campaignId) {
         String sql = """
-                SELECT
-                    DATE_TRUNC('hour', created_at) AS hour_bucket,
-                    COUNT(*) FILTER (WHERE event_type = 'open') AS opens,
-                    COUNT(*) FILTER (WHERE event_type = 'click') AS clicks,
-                    COUNT(*) FILTER (WHERE event_type = 'unsubscribe') AS unsubs
-                FROM tracking_events
-                WHERE campaign_id = :campaignId
-                  AND event_type IN ('open', 'click', 'unsubscribe')
-                GROUP BY hour_bucket
-                ORDER BY hour_bucket
+                WITH events AS (
+                    SELECT
+                        DATE_TRUNC('hour', created_at) AS hour_bucket,
+                        COUNT(*) FILTER (WHERE event_type = 'open') AS opens,
+                        COUNT(*) FILTER (WHERE event_type = 'click') AS clicks,
+                        COUNT(*) FILTER (WHERE event_type = 'unsubscribe') AS unsubs
+                    FROM tracking_events
+                    WHERE campaign_id = :campaignId
+                      AND event_type IN ('open', 'click', 'unsubscribe')
+                    GROUP BY hour_bucket
+                ),
+                first_opens AS (
+                    SELECT DATE_TRUNC('hour', MIN(created_at)) AS hour_bucket
+                    FROM tracking_events
+                    WHERE campaign_id = :campaignId
+                      AND event_type = 'open'
+                      AND recipient_id IS NOT NULL
+                    GROUP BY recipient_id
+                ),
+                new_openers AS (
+                    SELECT hour_bucket, COUNT(*) AS unique_opens FROM first_opens GROUP BY hour_bucket
+                )
+                SELECT e.hour_bucket, e.opens, e.clicks, e.unsubs, COALESCE(n.unique_opens, 0) AS unique_opens
+                FROM events e
+                LEFT JOIN new_openers n ON n.hour_bucket = e.hour_bucket
+                ORDER BY e.hour_bucket
                 """;
 
         @SuppressWarnings("unchecked")
@@ -171,6 +190,7 @@ public class AnalyticsService {
                         .timestamp(hour)
                         .period(hour.toString())
                         .opens(t.get("opens", Long.class).intValue())
+                        .uniqueOpens(t.get("unique_opens", Number.class).intValue())
                         .clicks(t.get("clicks", Long.class).intValue())
                         .unsubscribes(t.get("unsubs", Long.class).intValue())
                         .build();
