@@ -89,7 +89,6 @@ public class CampaignSendingService {
         job.setCampaign(campaign);
         job.setStatus(JobStatus.processing);
         job.setTotalEmails(recipients.size());
-        job.setQueuedCount(recipients.size());
         job.setSentCount(0);
         job.setFailedCount(0);
         job.setSkippedCount(0);
