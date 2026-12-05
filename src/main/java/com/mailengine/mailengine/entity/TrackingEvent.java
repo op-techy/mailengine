@@ -86,7 +86,7 @@ public class TrackingEvent {
     private String userAgent;
 
     // True if the open came from Apple Mail's image pre-fetcher (Apple's 17.0.0.0/8 network), not a real human open.
-    // Stored for analytics; nothing reads it yet.
+    // The campaign overview's adjusted open rate leaves these opens out.
     @ColumnDefault("false")
     @Column(name = "is_apple_proxy")
     private Boolean isAppleProxy;

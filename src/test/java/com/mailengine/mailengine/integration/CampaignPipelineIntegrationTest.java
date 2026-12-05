@@ -567,6 +567,35 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 Boolean.class, id)).isTrue();
     }
 
+    @Test
+    void overviewCountsOpenersOnceAndAdjustsForApplesProxy() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Adjusted', 'S', 'F', 'f@example.test', 'sent', 4) returning id", Long.class);
+        long proxyOnly = recipient("proxy").getId();
+        long proxyThenClick = recipient("click").getId();
+        long realReader = recipient("real").getId();
+        recipient("silent");   // delivered, never opened
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type, is_apple_proxy) values (?, ?, ?, ?)";
+        jdbc.update(event, campaign, proxyOnly, "open", true);
+        jdbc.update(event, campaign, proxyThenClick, "open", true);
+        jdbc.update(event, campaign, proxyThenClick, "click", false);
+        jdbc.update(event, campaign, realReader, "open", false);
+        jdbc.update(event, campaign, realReader, "open", null);   // rows from before the flag existed
+
+        var response = mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign).with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        var overview = objectMapper.readTree(response.getContentAsString());
+        assertThat(overview.get("totalOpened").asInt()).as("every open event").isEqualTo(4);
+        assertThat(overview.get("uniqueOpens").asInt()).as("the real reader opened twice").isEqualTo(3);
+        assertThat(overview.get("openRate").asDouble()).isEqualTo(75.0);
+        assertThat(overview.get("appleProxyOpens").asInt()).isEqualTo(2);
+        assertThat(overview.get("adjustedOpens").asInt())
+                .as("the clicker and the real reader, once each; the proxy-only open doesn't count").isEqualTo(2);
+        assertThat(overview.get("adjustedOpenRate").asDouble()).isEqualTo(50.0);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private static final AtomicInteger SEQ = new AtomicInteger();

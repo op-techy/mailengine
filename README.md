@@ -568,7 +568,7 @@ Authorization: Bearer <jwt-token>
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/campaigns/{id}/overview` | Open/click/bounce/unsub rates + totals |
+| GET | `/campaigns/{id}/overview` | Open (raw and adjusted for Apple's proxy)/click/bounce/unsub rates + totals |
 | GET | `/campaigns/{id}/timeline` | Hourly engagement curve |
 | GET | `/campaigns/{id}/links` | Per-link click count and unique click rate |
 | GET | `/campaigns/{id}/devices` | Breakdown by device type, OS, email client |
@@ -669,7 +669,7 @@ When the email client loads this image, `TrackingService.handleOpen()` fires:
 - Resolves campaign + recipient from `pixelToken`
 - Extracts IP from `X-Forwarded-For` → looks up country/city in the MaxMind database (offline)
 - Parses User-Agent via Yauaa for device type, OS, email client
-- Sets `isAppleProxy = true` when the open comes from Apple's network, `17.0.0.0/8`. Apple Mail Privacy Protection pre-fetches every image through Apple's proxies, so these opens don't mean a person read the email. The flag is stored on each open event; analytics doesn't use it yet.
+- Sets `isAppleProxy = true` when the open comes from Apple's network, `17.0.0.0/8`. Apple Mail Privacy Protection pre-fetches every image through Apple's proxies, so these opens don't mean a person read the email. The overview's adjusted open rate leaves these opens out (see [Analytics](#analytics)).
 - Saves a `TrackingEvent(type=open)`
 - Returns the 67-byte PNG so the email renders normally
 
@@ -723,7 +723,8 @@ Once an email is in the suppression list it can never be imported or sent to aga
 
 | Endpoint | How it's calculated |
 |---|---|
-| Overview rates | `openRate = opens / delivered × 100` (rounded to 2 dp). `delivered` comes from SES delivery events, or sent − bounced without them |
+| Overview rates | `openRate = uniqueOpens / delivered × 100` (rounded to 2 dp), where `uniqueOpens` counts each recipient who opened once, however often they opened; `totalOpened` is every open event. `delivered` comes from SES delivery events, or sent − bounced without them |
+| Adjusted open rate | `adjustedOpenRate = adjustedOpens / delivered × 100`. `adjustedOpens` counts recipients, once each, who opened from anywhere other than Apple's proxy or clicked a link. Apple Mail Privacy Protection fetches every tracking pixel whether or not the email is read, so those opens (reported as `appleProxyOpens`) are left out |
 | Timeline | `DATE_TRUNC('hour', created_at)` buckets, one row per hour |
 | Link performance | Group by `link_url`, count total + `COUNT(DISTINCT recipient_id)` for uniques |
 | Device breakdown | Group by `device_type`, count opens and clicks, calculate `%` of total |
