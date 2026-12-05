@@ -723,7 +723,7 @@ Once an email is in the suppression list it can never be imported or sent to aga
 
 | Endpoint | How it's calculated |
 |---|---|
-| Overview rates | `openRate = uniqueOpens / delivered × 100` (rounded to 2 dp), where `uniqueOpens` counts each recipient who opened once, however often they opened; `totalOpened` is every open event. `clickRate = uniqueClicks / delivered × 100` works the same way: each recipient who clicked counts once, and `totalClicked` is every click. `delivered` comes from SES delivery events, or sent − bounced without them |
+| Overview rates | `openRate = uniqueOpens / delivered × 100` (rounded to 2 dp), where `uniqueOpens` counts each recipient who opened once, however often they opened; `totalOpened` is every open event. `clickRate` (`uniqueClicks`, `totalClicked`) and `unsubscribeRate` (`uniqueUnsubscribes`, `totalUnsubscribed`) work the same way: each recipient counts once, and the total is every event. `delivered` comes from SES delivery events, or sent − bounced without them |
 | Adjusted open rate | `adjustedOpenRate = adjustedOpens / delivered × 100`. `adjustedOpens` counts recipients, once each, who opened from anywhere other than Apple's proxy or clicked a link. Apple Mail Privacy Protection fetches every tracking pixel whether or not the email is read, so those opens (reported as `appleProxyOpens`) are left out |
 | Timeline | `DATE_TRUNC('hour', created_at)` buckets, one row per hour |
 | Link performance | Group by `link_url`, count total + `COUNT(DISTINCT recipient_id)` for uniques |
