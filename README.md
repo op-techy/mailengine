@@ -727,7 +727,7 @@ Once an email is in the suppression list it can never be imported or sent to aga
 | Adjusted open rate | `adjustedOpenRate = adjustedOpens / delivered × 100`. `adjustedOpens` counts recipients, once each, who opened from anywhere other than Apple's proxy or clicked a link. Apple Mail Privacy Protection fetches every tracking pixel whether or not the email is read, so those opens (reported as `appleProxyOpens`) are left out |
 | Timeline | `DATE_TRUNC('hour', created_at)` buckets, one row per hour. `opens` is every open event in the hour; `uniqueOpens` counts each recipient once, in the hour of their first open, so the hours add up to the overview's `uniqueOpens`. `clicks`/`uniqueClicks` and `unsubscribes`/`uniqueUnsubscribes` work the same way |
 | Link performance | Group by `link_url`, count total + `COUNT(DISTINCT recipient_id)` for uniques |
-| Device breakdown | Group by `device_type`, count opens and clicks, calculate `%` of total |
+| Device breakdown | Group by `device_type`, count opens and clicks, calculate `%` of total. `uniqueOpens` counts recipients who opened on the device: someone who used two devices counts on both |
 | Geography | Group by `geo_country`, `geo_city`, count opens and clicks |
 
 ### File Import

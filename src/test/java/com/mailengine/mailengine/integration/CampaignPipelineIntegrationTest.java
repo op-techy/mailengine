@@ -732,6 +732,31 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .as("only the late unsubscriber is new in this hour").isEqualTo(1);
     }
 
+    @Test
+    void deviceBreakdownCountsEachOpenerOncePerDevice() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Devices', 'S', 'F', 'f@example.test', 'sent', 2) returning id", Long.class);
+        long both = recipient("both").getId();
+        long mobileOnly = recipient("mobile").getId();
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type, device_type) values (?, ?, 'open', ?)";
+        jdbc.update(event, campaign, both, "Mobile");
+        jdbc.update(event, campaign, both, "Mobile");    // opened again on the phone
+        jdbc.update(event, campaign, both, "Desktop");   // and later on a computer
+        jdbc.update(event, campaign, mobileOnly, "Mobile");
+
+        var response = mvc.perform(get("/api/analytics/campaigns/{id}/devices", campaign).with(authentication(ADMIN)))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        Map<String, com.fasterxml.jackson.databind.JsonNode> byDevice = new HashMap<>();
+        objectMapper.readTree(response.getContentAsString()).forEach(d -> byDevice.put(d.get("deviceType").asText(), d));
+        assertThat(byDevice).containsOnlyKeys("Mobile", "Desktop");
+        assertThat(byDevice.get("Mobile").get("opens").asInt()).isEqualTo(3);
+        assertThat(byDevice.get("Mobile").get("uniqueOpens").asInt()).isEqualTo(2);
+        assertThat(byDevice.get("Desktop").get("opens").asInt()).isEqualTo(1);
+        assertThat(byDevice.get("Desktop").get("uniqueOpens").asInt()).as("also counted on Mobile").isEqualTo(1);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private static final AtomicInteger SEQ = new AtomicInteger();

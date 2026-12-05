@@ -275,6 +275,10 @@ public class AnalyticsService {
 
     /**
      * Returns the distribution of opens and clicks by device type.
+     *
+     * <p>{@code uniqueOpens} is the number of recipients who opened on that device. Someone who opened on two
+     * devices counts on both, so the devices can add up to more than the overview's {@code uniqueOpens}.
+     * {@code opens} is every open event.
      */
     @Cacheable(CacheConfig.DEVICES)
     public List<DeviceBreakdown> getDeviceBreakdown(Long campaignId) {
@@ -282,6 +286,7 @@ public class AnalyticsService {
                 SELECT
                     device_type,
                     COUNT(*) FILTER (WHERE event_type = 'open') AS opens,
+                    COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'open') AS unique_opens,
                     COUNT(*) FILTER (WHERE event_type = 'click') AS clicks
                 FROM tracking_events
                 WHERE campaign_id = :campaignId
@@ -307,6 +312,7 @@ public class AnalyticsService {
                     return DeviceBreakdown.builder()
                             .deviceType(t.get("device_type", String.class))
                             .opens((int) opens)
+                            .uniqueOpens(t.get("unique_opens", Number.class).intValue())
                             .clicks((int) clicks)
                             .percentage(round(percentage))
                             .build();
