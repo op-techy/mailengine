@@ -37,7 +37,6 @@ public interface CampaignJobRepository extends JpaRepository<CampaignJob, Long> 
     """)
     void incrementFailedCount(@Param("campaignId") Long campaignId, @Param("count") int count);
 
-    /** Emails not sent because the recipient opted out after they were queued. */
     @Transactional
     @Modifying
     @Query("""

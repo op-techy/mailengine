@@ -105,7 +105,7 @@ public class SnsMessageVerifier {
         }
     }
 
-    /** "Key\nValue\n" for each signed field present, in AWS's (alphabetical) order. Subject and others are optional. */
+    /** "Key\nValue\n" for each signed field present, in AWS's (alphabetical) order. Subject is optional. */
     static String stringToSign(JsonNode root, List<String> fields) {
         StringBuilder sb = new StringBuilder();
         for (String field : fields) {

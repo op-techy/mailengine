@@ -135,8 +135,8 @@ public class EmailQueueStore {
 
     /**
      * Adds one batch's results to the campaign's job and campaign counters (atomic SQL increments, safe with
-     * several workers), then finishes the campaign if none of its emails is waiting or in flight any more. A job
-     * that is paused or cancelled is left alone.
+     * several workers), then finishes the campaign if none of its emails is waiting or in flight any more. A paused
+     * job is left alone.
      */
     @Transactional
     public void recordProgress(Long campaignId, int sent, int failed, int skipped) {

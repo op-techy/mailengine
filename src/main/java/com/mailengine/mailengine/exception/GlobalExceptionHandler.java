@@ -20,14 +20,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Turns exceptions into JSON error responses ({@link ErrorResponse}, or a bare message for 401).
- *
- * <p>Validation errors are a 400 with each invalid field's message. The application's own exceptions map to their
- * status: unauthorized 401, not found 404, conflict 409, a feature not configured on this server 503, bad request
- * 400. An {@code IllegalArgumentException} is also a 400, access denied a 403 and a file over the upload limit
- * a 413. Malformed client input (an unreadable body, a parameter of the wrong type or missing, an unsupported
- * method, an unknown path) gets its 4xx rather than falling through to the 500. A database constraint violation,
- * such as deleting a row that is still referenced, is a 409. Anything else is a 500 with a generic message.
+ * Turns exceptions into JSON error responses. Malformed client input (an unreadable body, a bad or missing
+ * parameter, an unsupported method, an unknown path) gets its own 4xx rather than falling through to the 500,
+ * and a database constraint violation (deleting a row that is still referenced, say) is a 409.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {

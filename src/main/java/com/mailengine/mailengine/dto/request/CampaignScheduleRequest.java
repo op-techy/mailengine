@@ -16,9 +16,8 @@ import java.time.Instant;
  * Once scheduled, the campaign status changes to "scheduled" and a background
  * scheduler picks it up and triggers sending at the specified time.
  *
- * <p>{@code scheduledAt} must be in the future. {@code timezone} is an IANA identifier such as
- * {@code "Africa/Lagos"}, stored alongside {@code scheduledAt} so the scheduler can convert to the correct
- * UTC time.
+ * <p>{@code scheduledAt} must be in the future; it is an exact instant, so it needs no conversion.
+ * {@code timezone} is an IANA identifier such as {@code "Africa/Lagos"}, stored for display only.
  */
 @Getter
 @Setter

@@ -57,11 +57,9 @@ public interface EmailQueueRepository extends JpaRepository<EmailQueue, Long> {
     long countByCampaignIdAndStatus(@Param("campaignId") Long campaignId,
                                     @Param("status") QueueStatus status);
 
-    /** The email whose open, click or unsubscribe link was hit, by its tracking token. */
     Optional<EmailQueue> findByPixelToken(String pixelToken);
     Optional<EmailQueue> findByClickToken(String clickToken);
     Optional<EmailQueue> findByUnsubToken(String unsubToken);
 
-    /** The email an SES webhook event is about. */
     Optional<EmailQueue> findByMessageId(String messageId);
 }

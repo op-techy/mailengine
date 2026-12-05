@@ -80,7 +80,7 @@ public class TrackingService {
      * flags opens from Apple's proxy network ({@code isAppleProxy = true}) so they can
      * be told apart from real opens.
      *
-     * <p>Unknown or expired tokens are ignored, but the pixel is always returned so the email client gets a valid
+     * <p>Unknown tokens are ignored, but the pixel is always returned so the email client gets a valid
      * response and doesn't retry.
      *
      * @param pixelToken unique UUID identifying the queued email; embedded in the pixel URL

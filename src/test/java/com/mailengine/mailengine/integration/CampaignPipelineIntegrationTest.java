@@ -565,8 +565,8 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
 
     /**
      * Four recipients: one opened only through Apple's proxy; one opened through the proxy and then clicked twice; one
-     * opened for real, again in a row from before the proxy flag existed, and confirmed the unsubscribe page twice; and
-     * one never opened.
+     * opened for real twice (the second row from before the proxy flag existed) and confirmed the unsubscribe page
+     * twice; and one never opened.
      */
     @Test
     void overviewCountsEachRecipientOnceAndAdjustsForApplesProxy() throws Exception {

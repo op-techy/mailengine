@@ -121,7 +121,6 @@ public class CampaignController {
         return ResponseEntity.ok(Map.of("message", "Sending resumed"));
     }
 
-    /** Request body for the test send endpoint. */
     record TestEmailRequest(
             @NotEmpty List<@NotBlank @Email String> testEmails
     ) {}

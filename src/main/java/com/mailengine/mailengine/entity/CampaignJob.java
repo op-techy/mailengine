@@ -17,11 +17,11 @@ import java.time.Instant;
  * The sending worker updates sentCount and failedCount after each batch.
  * The frontend polls GET /api/campaigns/{id}/job-status to display a live progress bar.
  *
- * <p>A campaign has one job at a time. Its status moves from queued to processing, then to completed, failed,
- * paused or cancelled. {@code totalEmails} is how many emails were queued and {@code queuedCount} how many still
- * wait for the worker. The worker adds to {@code sentCount} for each email sent, to {@code failedCount} when an
- * email runs out of retries, and to {@code skippedCount} when it drops an email because the recipient opted out
- * after it was queued. {@code errorMessage} holds the last error of the job itself, not of single emails.
+ * <p>A campaign has one job at a time. It is created as processing, can be paused and resumed, and ends
+ * completed. {@code totalEmails} and {@code queuedCount} are both the number of emails queued when sending
+ * started; {@code queuedCount} is not updated afterwards. The worker adds to {@code sentCount} for each email sent,
+ * to {@code failedCount} when an email runs out of retries, and to {@code skippedCount} when it drops an email
+ * because the recipient opted out after it was queued.
  */
 @Getter
 @Setter

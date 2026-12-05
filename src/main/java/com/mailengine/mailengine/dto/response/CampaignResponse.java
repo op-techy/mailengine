@@ -18,9 +18,9 @@ import java.time.Instant;
  * We never return the raw entity directly to the frontend — the DTO gives us
  * control over exactly what data is exposed and in what shape.
  *
- * <p>{@code scheduledAt} is set only while the campaign is scheduled, and {@code sentAt} once it has started
- * sending. The {@code total...} counters are kept up to date by the sending worker and the SES webhook handler,
- * and power the stats on the campaign detail and analytics pages.
+ * <p>{@code scheduledAt} is set once the campaign has been scheduled (and stays set after it is sent), and
+ * {@code sentAt} once it has started sending. The {@code total...} counters are kept up to date by the sending
+ * worker and the SES webhook handler, and power the stats on the campaign detail and analytics pages.
  */
 @Getter
 @Setter
