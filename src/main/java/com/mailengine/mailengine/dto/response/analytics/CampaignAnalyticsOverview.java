@@ -19,12 +19,13 @@ public class CampaignAnalyticsOverview {
     private int uniqueOpens;      // recipients who opened at least once
     private int appleProxyOpens;  // open events from Apple Mail Privacy Protection's pre-fetching proxy
     private int adjustedOpens;    // recipients with a real open: one not from Apple's proxy, or a click
-    private int totalClicked;
+    private int totalClicked;     // click events, repeat clicks included
+    private int uniqueClicks;     // recipients who clicked at least once
     private int totalUnsubscribed;
     private int totalComplaints;
     private double openRate;      // uniqueOpens / delivered
     private double adjustedOpenRate; // adjustedOpens / delivered
-    private double clickRate;     // clicked / delivered
+    private double clickRate;     // uniqueClicks / delivered
     private double bounceRate;    // bounced / sent
     private double unsubscribeRate; // unsubscribed / delivered
 }
