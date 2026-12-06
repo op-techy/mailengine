@@ -23,6 +23,7 @@ import com.mailengine.mailengine.service.TrackingService;
 import com.mailengine.mailengine.service.UserService;
 import com.mailengine.mailengine.support.TestUsers;
 import com.mailengine.mailengine.util.SnsMessageVerifier;
+import com.mailengine.mailengine.util.SnsSubscriptionConfirmer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -83,6 +84,7 @@ class SecurityWebTest {
     @MockitoBean FileUploadService fileUploadService;
     @MockitoBean TrackingService trackingService;
     @MockitoBean SnsMessageVerifier snsMessageVerifier;
+    @MockitoBean SnsSubscriptionConfirmer snsSubscriptionConfirmer;
     @MockitoBean SesEventService sesEventService;
     @MockitoBean TrackingEventRepository trackingEventRepository;
     @MockitoBean EmailQueueRepository emailQueueRepository;

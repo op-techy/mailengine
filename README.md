@@ -707,9 +707,9 @@ AWS SES can publish delivery events to an SNS topic which forwards them as HTTP 
 
 Setup (one-time in AWS console):
 1. Create an SNS topic
-2. Add an HTTP subscription pointing to `{APP_BASE_URL}/webhooks/ses`
-3. Set the SNS topic as the SES notification destination for Bounces and Complaints
-4. Set `SES_SNS_TOPIC_ARNS` to the topic's ARN
+2. Set `SES_SNS_TOPIC_ARNS` to the topic's ARN and start the app
+3. Add an HTTPS subscription pointing to `{APP_BASE_URL}/webhooks/ses`. The app confirms it by itself: it visits the `SubscribeURL` of SNS's confirmation message (only an `https://sns.<region>.amazonaws.com` confirmation URL). Check the subscription shows as confirmed in the SNS console; if not, look for "SNS subscription" in the app log
+4. Set the SNS topic as the SES notification destination for Bounces, Complaints and Deliveries
 
 On each webhook:
 - The controller verifies the AWS SNS signature to prevent spoofing
