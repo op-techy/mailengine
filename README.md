@@ -327,6 +327,7 @@ src/main/resources/db/migration/
   V3__user_token_version.sql            ← users.token_version, to revoke issued tokens
   V4__temp_password_expiry.sql          ← users.temp_password_expires_at
   V5__campaign_job_status_default.sql   ← campaign_jobs.status defaults to 'processing'
+  V6__lookup_indexes.sql                ← indexes for SES message-ID lookups, the worker's per-batch count, members by recipient
 ```
 
 The original V1–V26 history was squashed into `V1` (no database had to be kept). Every change from now on is a new file.
@@ -336,7 +337,7 @@ The original V1–V26 history was squashed into `V1` (no database had to be kept
 Create the next file in sequence:
 
 ```
-src/main/resources/db/migration/V6__your_description.sql
+src/main/resources/db/migration/V7__your_description.sql
 ```
 
 Flyway applies it automatically on the next startup. **Never modify an already-applied migration** — Flyway checksums every file and will refuse to start if a previously applied file changes.

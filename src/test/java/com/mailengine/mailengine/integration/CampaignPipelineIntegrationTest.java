@@ -374,6 +374,18 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 String.class, id)).isEqualTo("https://example.com/a?x=1&y=2");
     }
 
+    /** The lookups the webhook, the worker and recipient deletes make each have an index (V6). */
+    @Test
+    void lookupIndexesExistAndAreValid() {
+        List<String> valid = jdbc.queryForList("""
+                select c.relname from pg_index i join pg_class c on c.oid = i.indexrelid
+                where i.indisvalid and c.relname in
+                    ('idx_email_queue_message_id', 'idx_email_queue_campaign_status', 'idx_recipient_list_members_recipient')
+                """, String.class);
+        assertThat(valid).containsExactlyInAnyOrder(
+                "idx_email_queue_message_id", "idx_email_queue_campaign_status", "idx_recipient_list_members_recipient");
+    }
+
     @Test
     void recipientDataCannotAddMarkupToTheEmail() {
         long id = draftCampaign(1);
