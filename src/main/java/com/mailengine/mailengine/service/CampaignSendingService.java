@@ -6,6 +6,7 @@ import com.mailengine.mailengine.entity.enums.*;
 import com.mailengine.mailengine.exception.ConflictException;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.*;
+import com.mailengine.mailengine.worker.EmailQueueStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,7 @@ public class CampaignSendingService {
     private final RecipientRepository recipientRepository;
     private final EmailSender emailSender;
     private final TrackingUrls trackingUrls;
+    private final EmailQueueStore emailQueueStore;
 
     @Transactional
     public void sendCampaign(Long campaignId) {
@@ -89,7 +91,6 @@ public class CampaignSendingService {
         job.setCampaign(campaign);
         job.setStatus(JobStatus.processing);
         job.setTotalEmails(recipients.size());
-        job.setQueuedCount(recipients.size());
         job.setSentCount(0);
         job.setFailedCount(0);
         job.setSkippedCount(0);
@@ -175,6 +176,10 @@ public class CampaignSendingService {
         log.info("Campaign {} paused.", campaignId);
     }
 
+    /**
+     * Resumes a paused campaign. If nothing is left to send (the last emails went out just as it was paused), it
+     * finishes it straight away: the worker would never pick it up again to do so.
+     */
     @Transactional
     public void resumeCampaign(Long campaignId) {
         CampaignJob job = campaignJobRepository.findByCampaignId(campaignId)
@@ -189,6 +194,7 @@ public class CampaignSendingService {
         job.setStatus(JobStatus.processing);
         campaignJobRepository.save(job);
         log.info("Campaign {} resumed.", campaignId);
+        emailQueueStore.finishIfDone(campaignId);
     }
 
     /** Active, not suppressed, each address once: see {@link RecipientRepository#findEligibleForCampaign}. */
@@ -200,8 +206,8 @@ public class CampaignSendingService {
                                    String pixelToken, String clickToken, String unsubToken) {
         String result = html;
         result = replaceMergeTags(result, recipient);
-        result = rewriteLinksForClickTracking(result, clickToken);
         result = injectUnsubscribeUrl(result, unsubToken);
+        result = rewriteLinksForClickTracking(result, clickToken);
         result = injectTrackingPixel(result, pixelToken);
         return result;
     }
@@ -219,17 +225,25 @@ public class CampaignSendingService {
         return value == null ? "" : HtmlUtils.htmlEscape(value);
     }
 
+    /**
+     * Sends every link through the click-tracking redirect, except mailto: and in-page links and the app's own
+     * tracking links (the unsubscribe link is already in place by now, and must keep working).
+     *
+     * <p>An {@code href} holds HTML: {@code &amp;} in it stands for {@code &}. The link is unescaped before it is
+     * encoded, so the redirect goes to the URL a browser would have opened, not one with {@code &amp;} in it.
+     */
     private String rewriteLinksForClickTracking(String html, String clickToken) {
         Pattern pattern = Pattern.compile("href=[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
         Matcher matcher = pattern.matcher(html);
         StringBuffer result = new StringBuffer();
 
         while (matcher.find()) {
-            String originalUrl = matcher.group(1);
+            String originalUrl = HtmlUtils.htmlUnescape(matcher.group(1)).trim();
 
             if (originalUrl.startsWith("mailto:")
                     || originalUrl.startsWith("#")
                     || originalUrl.startsWith("/track/")
+                    || trackingUrls.isTrackingUrl(originalUrl)
                     || originalUrl.isBlank()) {
                 matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group(0)));
                 continue;

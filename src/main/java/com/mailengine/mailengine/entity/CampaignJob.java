@@ -18,10 +18,9 @@ import java.time.Instant;
  * The frontend polls GET /api/campaigns/{id}/job-status to display a live progress bar.
  *
  * <p>A campaign has one job at a time. It is created as processing, can be paused and resumed, and ends
- * completed. {@code totalEmails} and {@code queuedCount} are both the number of emails queued when sending
- * started; {@code queuedCount} is not updated afterwards. The worker adds to {@code sentCount} for each email sent,
- * to {@code failedCount} when an email runs out of retries, and to {@code skippedCount} when it drops an email
- * because the recipient opted out after it was queued.
+ * completed. {@code totalEmails} is the number of emails queued when sending started. The worker adds to
+ * {@code sentCount} for each email sent, to {@code failedCount} when an email runs out of retries, and to
+ * {@code skippedCount} when it drops an email because the recipient opted out after it was queued.
  */
 @Getter
 @Setter
@@ -41,15 +40,11 @@ public class CampaignJob {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 20)
-    private JobStatus status = JobStatus.queued;
+    private JobStatus status;
 
     @ColumnDefault("0")
     @Column(name = "total_emails")
     private Integer totalEmails;
-
-    @ColumnDefault("0")
-    @Column(name = "queued_count")
-    private Integer queuedCount;
 
     @ColumnDefault("0")
     @Column(name = "sent_count")
@@ -68,9 +63,6 @@ public class CampaignJob {
 
     @Column(name = "completed_at")
     private Instant completedAt;
-
-    @Column(name = "error_message", length = Integer.MAX_VALUE)
-    private String errorMessage;
 
     @CreatedDate
     @Column(name = "created_at", updatable = false)

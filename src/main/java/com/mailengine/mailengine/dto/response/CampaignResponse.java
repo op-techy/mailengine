@@ -19,8 +19,10 @@ import java.time.Instant;
  * control over exactly what data is exposed and in what shape.
  *
  * <p>{@code scheduledAt} is set once the campaign has been scheduled (and stays set after it is sent), and
- * {@code sentAt} once it has started sending. The {@code total...} counters are kept up to date by the sending
- * worker and the SES webhook handler, and power the stats on the campaign detail and analytics pages.
+ * {@code sentAt} once it has started sending. {@code totalRecipients} and {@code totalSent} are kept by the
+ * sending worker. The other {@code total...} counters are worked out from the campaign's tracking events when the
+ * campaign is read, with the analytics overview's definitions: {@code totalDelivered} counts recipients (sent minus
+ * bounced recipients until SES reports deliveries), the others count events, repeats included.
  */
 @Getter
 @Setter

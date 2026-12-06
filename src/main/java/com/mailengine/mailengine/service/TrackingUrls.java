@@ -22,6 +22,11 @@ public class TrackingUrls {
         return baseUrl + "/track/click/" + clickToken + "?t=" + encodedUrl;
     }
 
+    /** Whether the URL is one of the app's own tracking URLs (click, open or unsubscribe). */
+    public boolean isTrackingUrl(String url) {
+        return url.startsWith(baseUrl + "/track/");
+    }
+
     public String pixelUrl(String pixelToken) {
         return baseUrl + "/track/open/" + pixelToken + "?cb=" + System.currentTimeMillis();
     }

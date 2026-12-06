@@ -53,10 +53,6 @@ public interface EmailQueueRepository extends JpaRepository<EmailQueue, Long> {
     /** Emails of a campaign still waiting or in flight; zero means the campaign has finished. */
     long countByCampaignIdAndStatusIn(Long campaignId, java.util.Collection<QueueStatus> statuses);
 
-    @Query("SELECT COUNT(e) FROM EmailQueue e WHERE e.campaign.id = :campaignId AND e.status = :status")
-    long countByCampaignIdAndStatus(@Param("campaignId") Long campaignId,
-                                    @Param("status") QueueStatus status);
-
     Optional<EmailQueue> findByPixelToken(String pixelToken);
     Optional<EmailQueue> findByClickToken(String clickToken);
     Optional<EmailQueue> findByUnsubToken(String unsubToken);
