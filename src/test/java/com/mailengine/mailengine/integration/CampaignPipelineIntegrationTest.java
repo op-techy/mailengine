@@ -170,6 +170,16 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(campaignStatus(id)).isEqualTo("sent");
     }
 
+    /** A job row written without a status (by hand, say) must still load: JobStatus has no 'queued'. */
+    @Test
+    void jobRowWithoutAStatusDefaultsToOneTheAppCanLoad() {
+        long id = draftCampaign(1);
+        jdbc.update("insert into campaign_jobs (campaign_id, total_emails) values (?, 1)", id);
+
+        assertThat(sendingService.getJobStatus(id).getStatus())
+                .isEqualTo(com.mailengine.mailengine.entity.enums.JobStatus.processing);
+    }
+
     /** The paused campaign has more emails than fit in one batch. */
     @Test
     void pausedCampaignDoesNotBlockOtherCampaigns() {
