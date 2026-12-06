@@ -1,5 +1,6 @@
 package com.mailengine.mailengine.exception;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -24,6 +25,7 @@ import java.util.Map;
  * parameter, an unsupported method, an unknown path) gets its own 4xx rather than falling through to the 500,
  * and a database constraint violation (deleting a row that is still referenced, say) is a 409.
  */
+@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -124,8 +126,13 @@ public class GlobalExceptionHandler {
                         "This operation conflicts with existing data", null));
     }
 
+    /**
+     * Anything unexpected is a 500 with a generic message, so the client learns nothing about the server. The error
+     * is logged with its stack trace: that log is the only record of what went wrong.
+     */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleAll(Exception ex) {
+        log.error("Unhandled exception", ex);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new ErrorResponse(500,
                         "An unexpected error occurred. Please try again.", null));
