@@ -613,10 +613,12 @@ When you call `POST /api/campaigns/{id}/send`, this is what happens:
 3. Personalise HTML  (for each recipient)
    └─ Replace merge tags:  {{first_name}}  {{last_name}}  {{email}}  {{company}}
                            (values are HTML-escaped: imported data can't add markup or links)
+   └─ Inject unsubscribe:  replaces {{unsubscribe_url}}  or appends link before </body>
    └─ Rewrite links:       href="https://..."
                            → href="/track/click/{clickToken}?t={base64url(originalUrl)}"
-                           (skips mailto:, #anchors, already-tracked links)
-   └─ Inject unsubscribe:  replaces {{unsubscribe_url}}  or appends link before </body>
+                           (skips mailto:, #anchors and the app's own /track/ links, so the
+                           unsubscribe link goes straight to its page; &amp; in an href is
+                           unescaped first, so the redirect opens the URL a browser would)
    └─ Inject open pixel:   <img src="/track/open/{pixelToken}?cb={ts}" />  before </body>
 
 4. Queue emails

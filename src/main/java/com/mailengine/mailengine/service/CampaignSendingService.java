@@ -206,8 +206,8 @@ public class CampaignSendingService {
                                    String pixelToken, String clickToken, String unsubToken) {
         String result = html;
         result = replaceMergeTags(result, recipient);
-        result = rewriteLinksForClickTracking(result, clickToken);
         result = injectUnsubscribeUrl(result, unsubToken);
+        result = rewriteLinksForClickTracking(result, clickToken);
         result = injectTrackingPixel(result, pixelToken);
         return result;
     }
@@ -225,17 +225,25 @@ public class CampaignSendingService {
         return value == null ? "" : HtmlUtils.htmlEscape(value);
     }
 
+    /**
+     * Sends every link through the click-tracking redirect, except mailto: and in-page links and the app's own
+     * tracking links (the unsubscribe link is already in place by now, and must keep working).
+     *
+     * <p>An {@code href} holds HTML: {@code &amp;} in it stands for {@code &}. The link is unescaped before it is
+     * encoded, so the redirect goes to the URL a browser would have opened, not one with {@code &amp;} in it.
+     */
     private String rewriteLinksForClickTracking(String html, String clickToken) {
         Pattern pattern = Pattern.compile("href=[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
         Matcher matcher = pattern.matcher(html);
         StringBuffer result = new StringBuffer();
 
         while (matcher.find()) {
-            String originalUrl = matcher.group(1);
+            String originalUrl = HtmlUtils.htmlUnescape(matcher.group(1)).trim();
 
             if (originalUrl.startsWith("mailto:")
                     || originalUrl.startsWith("#")
                     || originalUrl.startsWith("/track/")
+                    || trackingUrls.isTrackingUrl(originalUrl)
                     || originalUrl.isBlank()) {
                 matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group(0)));
                 continue;

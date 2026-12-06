@@ -329,6 +329,41 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
                 .isEqualTo(1);
     }
 
+    /** The template places the unsubscribe link itself; it must reach the unsubscribe page, not a dead redirect. */
+    @Test
+    void unsubscribeLinkPlacedByTheTemplateGoesStraightToTheUnsubscribePage() throws Exception {
+        long id = draftCampaignWithHtml(
+                "<html><body><a href=\"https://example.com\">go</a> <a href=\"{{unsubscribe_url}}\">Leave</a></body></html>");
+        sendingService.sendCampaign(id);
+        String html = jdbc.queryForObject("select html_content from email_queue where campaign_id = ?", String.class, id);
+        String token = jdbc.queryForObject("select unsub_token from email_queue where campaign_id = ?", String.class, id);
+
+        assertThat(html).contains("<a href=\"http://localhost:8080/track/unsubscribe/" + token + "\">Leave</a>")
+                .as("the template's own link is the only one: no fallback is added").containsOnlyOnce("/track/unsubscribe/")
+                .doesNotContain("{{unsubscribe_url}}");
+        assertThat(trackedLinks(html)).as("only the ordinary link is click-tracked").hasSize(1);
+        assertThat(mvc.perform(get("/track/unsubscribe/{token}", token)).andReturn().getResponse().getStatus())
+                .isEqualTo(200);
+    }
+
+    /** {@code &amp;} in an href is HTML for {@code &}: the click must land on the URL a browser would open. */
+    @Test
+    void clickOnALinkWithAnEscapedAmpersandRedirectsToTheRealUrl() throws Exception {
+        long id = draftCampaignWithHtml(
+                "<html><body><a href=\"https://example.com/a?x=1&amp;y=2\">go</a></body></html>");
+        sendingService.sendCampaign(id);
+        String html = jdbc.queryForObject("select html_content from email_queue where campaign_id = ?", String.class, id);
+
+        List<String> links = trackedLinks(html);
+        assertThat(links).hasSize(1);
+        var response = mvc.perform(get(links.get(0).replace("http://localhost:8080", ""))).andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(302);
+        assertThat(response.getHeader("Location")).isEqualTo("https://example.com/a?x=1&y=2");
+        assertThat(jdbc.queryForObject("select link_url from tracking_events where campaign_id = ? and event_type = 'click'",
+                String.class, id)).isEqualTo("https://example.com/a?x=1&y=2");
+    }
+
     @Test
     void recipientDataCannotAddMarkupToTheEmail() {
         long id = draftCampaign(1);
@@ -875,6 +910,22 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         req.setTemplateId(template().getId());
         req.setRecipientListIds(List.of(listWith(recipients).getId()));
         return campaignService.createCampaign(req).getId();
+    }
+
+    /** A draft campaign to one recipient whose template is {@code html}. */
+    private long draftCampaignWithHtml(String html) {
+        long id = draftCampaign(1);
+        jdbc.update("update templates set html_content = ? where id = (select template_id from campaigns where id = ?)",
+                html, id);
+        return id;
+    }
+
+    /** The click-tracking links in a sent email, in order. */
+    private static List<String> trackedLinks(String html) {
+        List<String> links = new ArrayList<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("href=\"([^\"]*/track/click/[^\"]*)\"").matcher(html);
+        while (m.find()) links.add(m.group(1));
+        return links;
     }
 
     private long sentCampaign(int recipients) {
