@@ -654,7 +654,9 @@ Every 3 seconds (at most app.sending.rate-per-second emails per second, default 
               attempts = 3: status = FAILED
 
   Update campaign_job counters atomically (SQL INCREMENT)
-  If 0 pending rows remain → job.status = COMPLETED
+  If 0 pending or sending rows remain → job.status = COMPLETED (also when it was
+    paused just as its last email went out); resuming a paused job with nothing
+    left to send completes it too
 ```
 
 ### Email Tracking

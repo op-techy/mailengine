@@ -135,8 +135,7 @@ public class EmailQueueStore {
 
     /**
      * Adds one batch's results to the campaign's job and campaign counters (atomic SQL increments, safe with
-     * several workers), then finishes the campaign if none of its emails is waiting or in flight any more. A paused
-     * job is left alone.
+     * several workers), then finishes the campaign if none of its emails is waiting or in flight any more.
      */
     @Transactional
     public void recordProgress(Long campaignId, int sent, int failed, int skipped) {
@@ -146,13 +145,25 @@ public class EmailQueueStore {
         }
         if (failed > 0) campaignJobRepository.incrementFailedCount(campaignId, failed);
         if (skipped > 0) campaignJobRepository.incrementSkippedCount(campaignId, skipped);
+        finishIfDone(campaignId);
+    }
 
+    /**
+     * Completes the campaign's job, and marks the campaign sent (or failed, if nothing went out), once none of its
+     * emails is waiting or in flight.
+     *
+     * <p>A paused job is completed too. A pause can land while the batch's last email is being sent: that email
+     * still goes out, and nothing is left to resume. Leaving the job paused would keep the campaign in
+     * {@code sending} for good, because the worker only finishes a campaign after sending one of its emails.
+     */
+    @Transactional
+    public void finishIfDone(Long campaignId) {
         long open = emailQueueRepository.countByCampaignIdAndStatusIn(
                 campaignId, List.of(QueueStatus.pending, QueueStatus.sending));
         if (open > 0) return;
 
         campaignJobRepository.findByCampaignId(campaignId).ifPresent(job -> {
-            if (job.getStatus() != JobStatus.processing) return;
+            if (job.getStatus() == JobStatus.completed) return;
             job.setStatus(JobStatus.completed);
             job.setCompletedAt(Instant.now());
             boolean anySent = job.getSentCount() != null && job.getSentCount() > 0;

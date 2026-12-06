@@ -136,6 +136,40 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(campaignStatus(id)).isEqualTo("sent");
     }
 
+    /** The user clicks Pause while the worker is sending the campaign's last email, which still goes out. */
+    @Test
+    void pausingWhileTheLastEmailIsSentStillFinishesTheCampaign() {
+        long id = sentCampaign(3);
+        AtomicInteger calls = new AtomicInteger();
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenAnswer(i -> {
+            if (calls.incrementAndGet() == 3) sendingService.pauseCampaign(id);
+            return "msg-" + messageIds.incrementAndGet();
+        });
+
+        worker.processEmailBatch();
+
+        assertThat(countQueue(id, "sent")).isEqualTo(3);
+        assertThat(job(id)).containsEntry("status", "completed").containsEntry("sent_count", 3);
+        assertThat(campaignStatus(id)).isEqualTo("sent");
+    }
+
+    /**
+     * A pause saved just after the worker finished the campaign leaves a paused job with nothing left to send.
+     * Resuming it must finish it: the worker never would, as it has no email of the campaign to send.
+     */
+    @Test
+    void resumingAPausedCampaignWithNothingLeftToSendFinishesIt() {
+        long id = sentCampaign(2);
+        drainQueue();
+        jdbc.update("update campaign_jobs set status = 'paused', completed_at = null where campaign_id = ?", id);
+        jdbc.update("update campaigns set status = 'sending' where id = ?", id);
+
+        sendingService.resumeCampaign(id);
+
+        assertThat(job(id)).containsEntry("status", "completed");
+        assertThat(campaignStatus(id)).isEqualTo("sent");
+    }
+
     /** The paused campaign has more emails than fit in one batch. */
     @Test
     void pausedCampaignDoesNotBlockOtherCampaigns() {

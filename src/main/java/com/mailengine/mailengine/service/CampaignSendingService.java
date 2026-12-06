@@ -6,6 +6,7 @@ import com.mailengine.mailengine.entity.enums.*;
 import com.mailengine.mailengine.exception.ConflictException;
 import com.mailengine.mailengine.exception.ResourceNotFoundException;
 import com.mailengine.mailengine.repository.*;
+import com.mailengine.mailengine.worker.EmailQueueStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,7 @@ public class CampaignSendingService {
     private final RecipientRepository recipientRepository;
     private final EmailSender emailSender;
     private final TrackingUrls trackingUrls;
+    private final EmailQueueStore emailQueueStore;
 
     @Transactional
     public void sendCampaign(Long campaignId) {
@@ -174,6 +176,10 @@ public class CampaignSendingService {
         log.info("Campaign {} paused.", campaignId);
     }
 
+    /**
+     * Resumes a paused campaign. If nothing is left to send (the last emails went out just as it was paused), it
+     * finishes it straight away: the worker would never pick it up again to do so.
+     */
     @Transactional
     public void resumeCampaign(Long campaignId) {
         CampaignJob job = campaignJobRepository.findByCampaignId(campaignId)
@@ -188,6 +194,7 @@ public class CampaignSendingService {
         job.setStatus(JobStatus.processing);
         campaignJobRepository.save(job);
         log.info("Campaign {} resumed.", campaignId);
+        emailQueueStore.finishIfDone(campaignId);
     }
 
     /** Active, not suppressed, each address once: see {@link RecipientRepository#findEligibleForCampaign}. */
