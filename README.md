@@ -717,7 +717,7 @@ On each webhook:
 - Events are correlated to the right campaign + recipient via `email_queue.message_id` (the SES message ID stored when each email is sent)
 - **Bounce** → `recipient.status = BOUNCED`, add to `suppression_list`
 - **Complaint** → `recipient.status = COMPLAINED`, add to `suppression_list`
-- **Delivery** → increment `campaign.totalDelivered`
+- **Delivery** → recorded as an event; delivered counts in analytics and `GET /api/campaigns` count recipients with one
 
 Once an email is in the suppression list it can never be imported or sent to again.
 

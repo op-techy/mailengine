@@ -675,6 +675,47 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(overview.get("adjustedOpenRate").asDouble()).isEqualTo(50.0);
     }
 
+    /** The campaign endpoints show the same totals as the analytics overview, in the list and for one campaign. */
+    @Test
+    void campaignEndpointsShowTheSameTotalsAsTheOverview() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Totals', 'S', 'F', 'f@example.test', 'sent', 4) returning id", Long.class);
+        long reader = recipient("reader").getId();
+        long bouncer = recipient("bouncer").getId();
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type) values (?, ?, ?)";
+        jdbc.update(event, campaign, reader, "open");
+        jdbc.update(event, campaign, reader, "open");
+        jdbc.update(event, campaign, reader, "click");
+        jdbc.update(event, campaign, reader, "unsubscribe");
+        jdbc.update(event, campaign, reader, "complaint");
+        jdbc.update(event, campaign, bouncer, "bounce");
+        jdbc.update(event, campaign, bouncer, "bounce");
+        long draft = draftCampaign(1);
+
+        var overview = objectMapper.readTree(mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign)
+                .with(authentication(ADMIN))).andReturn().getResponse().getContentAsString());
+        var single = objectMapper.readTree(mvc.perform(get("/api/campaigns/{id}", campaign)
+                .with(authentication(ADMIN))).andReturn().getResponse().getContentAsString());
+        var list = objectMapper.readTree(mvc.perform(get("/api/campaigns").param("size", "1000")
+                .with(authentication(ADMIN))).andReturn().getResponse().getContentAsString()).get("content");
+        var listed = new HashMap<Long, com.fasterxml.jackson.databind.JsonNode>();
+        list.forEach(c -> listed.put(c.get("id").asLong(), c));
+
+        for (var shown : List.of(single, listed.get(campaign))) {
+            assertThat(shown.get("totalDelivered").asInt()).as("sent minus the bounced recipient")
+                    .isEqualTo(overview.get("totalDelivered").asInt()).isEqualTo(3);
+            assertThat(shown.get("totalBounced").asInt()).isEqualTo(overview.get("totalBounced").asInt()).isEqualTo(2);
+            assertThat(shown.get("totalOpened").asInt()).isEqualTo(overview.get("totalOpened").asInt()).isEqualTo(2);
+            assertThat(shown.get("totalClicked").asInt()).isEqualTo(overview.get("totalClicked").asInt()).isEqualTo(1);
+            assertThat(shown.get("totalComplained").asInt()).isEqualTo(overview.get("totalComplaints").asInt()).isEqualTo(1);
+            assertThat(shown.get("totalUnsubscribed").asInt())
+                    .isEqualTo(overview.get("totalUnsubscribed").asInt()).isEqualTo(1);
+        }
+        var unsent = listed.get(draft);
+        assertThat(unsent.get("totalOpened").asInt()).as("a campaign without events shows zeros, not null").isZero();
+        assertThat(unsent.get("totalDelivered").isNull()).isFalse();
+    }
+
     /** One recipient bounces twice for the same email: a transient bounce, then a permanent one. */
     @Test
     void overviewCountsABouncedRecipientOnce() throws Exception {
