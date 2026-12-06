@@ -3,6 +3,7 @@ package com.mailengine.mailengine.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mailengine.mailengine.service.SesEventService;
 import com.mailengine.mailengine.util.SnsMessageVerifier;
+import com.mailengine.mailengine.util.SnsSubscriptionConfirmer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,13 +32,14 @@ class SesWebhookControllerTest {
 
     @Mock SnsMessageVerifier verifier;
     @Mock SesEventService sesEventService;
+    @Mock SnsSubscriptionConfirmer confirmer;
     final ObjectMapper objectMapper = new ObjectMapper();
     SesWebhookController controller;
     MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        controller = new SesWebhookController(verifier, objectMapper, sesEventService);
+        controller = new SesWebhookController(verifier, objectMapper, sesEventService, confirmer);
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
         when(verifier.verifySignature(anyString())).thenReturn(true);
     }
@@ -65,6 +67,52 @@ class SesWebhookControllerTest {
 
         assertThat(postFrom(THEIRS)).isEqualTo(200);
         verify(sesEventService).handle(any());
+    }
+
+    /** SNS sends no bounce or complaint until the subscription is confirmed, so the app confirms it itself. */
+    @Test
+    void subscriptionConfirmationFromAnAllowedTopicIsConfirmed() throws Exception {
+        allow(OURS);
+        when(confirmer.confirm(SUBSCRIBE_URL)).thenReturn(true);
+
+        assertThat(postSubscriptionConfirmation(OURS)).isEqualTo(200);
+        verify(confirmer).confirm(SUBSCRIBE_URL);
+    }
+
+    /** A 5xx answer makes SNS send the confirmation again. */
+    @Test
+    void subscriptionThatCannotBeConfirmedIsAnsweredWithAnError() throws Exception {
+        allow(OURS);
+        when(confirmer.confirm(SUBSCRIBE_URL)).thenReturn(false);
+
+        assertThat(postSubscriptionConfirmation(OURS)).isEqualTo(502);
+    }
+
+    @Test
+    void subscriptionToAnyOtherTopicIsNotConfirmed() throws Exception {
+        allow(OURS);
+
+        assertThat(postSubscriptionConfirmation(THEIRS)).isEqualTo(403);
+        verifyNoInteractions(confirmer);
+    }
+
+    @Test
+    void subscriptionWithABadSignatureIsNotConfirmed() throws Exception {
+        allow(OURS);
+        when(verifier.verifySignature(anyString())).thenReturn(false);
+
+        assertThat(postSubscriptionConfirmation(OURS)).isEqualTo(401);
+        verifyNoInteractions(confirmer);
+    }
+
+    static final String SUBSCRIBE_URL =
+            "https://sns.eu-north-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=" + OURS + "&Token=abc";
+
+    private int postSubscriptionConfirmation(String topicArn) throws Exception {
+        String body = objectMapper.writeValueAsString(Map.of(
+                "Type", "SubscriptionConfirmation", "TopicArn", topicArn, "SubscribeURL", SUBSCRIBE_URL));
+        return mvc.perform(post("/webhooks/ses").contentType(MediaType.TEXT_PLAIN).content(body))
+                .andReturn().getResponse().getStatus();
     }
 
     private void allow(String... arns) {

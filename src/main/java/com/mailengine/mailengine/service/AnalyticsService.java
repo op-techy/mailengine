@@ -101,7 +101,7 @@ public class AnalyticsService {
 
         int totalSent = campaign.getTotalSent() != null ? campaign.getTotalSent() : 0;
         int totalRecipients = campaign.getTotalRecipients() != null ? campaign.getTotalRecipients() : 0;
-        int delivered = uniqueDeliveries > 0 ? uniqueDeliveries : Math.max(0, totalSent - uniqueBounces);
+        int delivered = delivered(uniqueDeliveries, totalSent, uniqueBounces);
 
         double openRate = delivered > 0 ? (uniqueOpens * 100.0) / delivered : 0.0;
         double adjustedOpenRate = delivered > 0 ? (adjustedOpens * 100.0) / delivered : 0.0;
@@ -343,6 +343,62 @@ public class AnalyticsService {
                         .clicks(t.get("clicks", Long.class).intValue())
                         .build())
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * A campaign's engagement totals as {@code GET /api/campaigns} shows them, with the overview's definitions:
+     * {@code delivered} counts recipients, the others count events. Unlike the overview they are not cached.
+     */
+    public record CampaignTotals(int delivered, int bounced, int opened, int clicked, int complained,
+                                 int unsubscribed) {}
+
+    /** The totals of each of the campaigns, from one query. */
+    public Map<Long, CampaignTotals> totalsFor(Collection<Campaign> campaigns) {
+        Map<Long, CampaignTotals> totals = new HashMap<>();
+        if (campaigns.isEmpty()) return totals;
+
+        Map<Long, Tuple> events = new HashMap<>();
+        @SuppressWarnings("unchecked")
+        List<Tuple> rows = entityManager.createNativeQuery("""
+                SELECT
+                    campaign_id,
+                    COUNT(*) FILTER (WHERE event_type = 'open') AS opens,
+                    COUNT(*) FILTER (WHERE event_type = 'click') AS clicks,
+                    COUNT(*) FILTER (WHERE event_type = 'unsubscribe') AS unsubscribes,
+                    COUNT(*) FILTER (WHERE event_type = 'bounce') AS bounces,
+                    COUNT(*) FILTER (WHERE event_type = 'complaint') AS complaints,
+                    COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'bounce') AS unique_bounces,
+                    COUNT(DISTINCT recipient_id) FILTER (WHERE event_type = 'delivery') AS unique_deliveries
+                FROM tracking_events
+                WHERE campaign_id IN (:ids)
+                GROUP BY campaign_id
+                """, Tuple.class)
+                .setParameter("ids", campaigns.stream().map(Campaign::getId).toList())
+                .getResultList();
+        for (Tuple row : rows) {
+            events.put(row.get("campaign_id", Number.class).longValue(), row);
+        }
+
+        for (Campaign campaign : campaigns) {
+            Tuple row = events.get(campaign.getId());
+            int sent = campaign.getTotalSent() != null ? campaign.getTotalSent() : 0;
+            totals.put(campaign.getId(), row == null
+                    ? new CampaignTotals(sent, 0, 0, 0, 0, 0)
+                    : new CampaignTotals(
+                            delivered(count(row, "unique_deliveries"), sent, count(row, "unique_bounces")),
+                            count(row, "bounces"), count(row, "opens"), count(row, "clicks"),
+                            count(row, "complaints"), count(row, "unsubscribes")));
+        }
+        return totals;
+    }
+
+    private static int count(Tuple row, String column) {
+        return row.get(column, Number.class).intValue();
+    }
+
+    /** Recipients with a delivery event; without any, those sent to minus those whose email bounced. */
+    private static int delivered(int uniqueDeliveries, int totalSent, int uniqueBounces) {
+        return uniqueDeliveries > 0 ? uniqueDeliveries : Math.max(0, totalSent - uniqueBounces);
     }
 
     private double round(double value) {

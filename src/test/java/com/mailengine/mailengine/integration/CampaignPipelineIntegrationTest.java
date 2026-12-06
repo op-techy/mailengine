@@ -136,6 +136,50 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(campaignStatus(id)).isEqualTo("sent");
     }
 
+    /** The user clicks Pause while the worker is sending the campaign's last email, which still goes out. */
+    @Test
+    void pausingWhileTheLastEmailIsSentStillFinishesTheCampaign() {
+        long id = sentCampaign(3);
+        AtomicInteger calls = new AtomicInteger();
+        when(emailSender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenAnswer(i -> {
+            if (calls.incrementAndGet() == 3) sendingService.pauseCampaign(id);
+            return "msg-" + messageIds.incrementAndGet();
+        });
+
+        worker.processEmailBatch();
+
+        assertThat(countQueue(id, "sent")).isEqualTo(3);
+        assertThat(job(id)).containsEntry("status", "completed").containsEntry("sent_count", 3);
+        assertThat(campaignStatus(id)).isEqualTo("sent");
+    }
+
+    /**
+     * A pause saved just after the worker finished the campaign leaves a paused job with nothing left to send.
+     * Resuming it must finish it: the worker never would, as it has no email of the campaign to send.
+     */
+    @Test
+    void resumingAPausedCampaignWithNothingLeftToSendFinishesIt() {
+        long id = sentCampaign(2);
+        drainQueue();
+        jdbc.update("update campaign_jobs set status = 'paused', completed_at = null where campaign_id = ?", id);
+        jdbc.update("update campaigns set status = 'sending' where id = ?", id);
+
+        sendingService.resumeCampaign(id);
+
+        assertThat(job(id)).containsEntry("status", "completed");
+        assertThat(campaignStatus(id)).isEqualTo("sent");
+    }
+
+    /** A job row written without a status (by hand, say) must still load: JobStatus has no 'queued'. */
+    @Test
+    void jobRowWithoutAStatusDefaultsToOneTheAppCanLoad() {
+        long id = draftCampaign(1);
+        jdbc.update("insert into campaign_jobs (campaign_id, total_emails) values (?, 1)", id);
+
+        assertThat(sendingService.getJobStatus(id).getStatus())
+                .isEqualTo(com.mailengine.mailengine.entity.enums.JobStatus.processing);
+    }
+
     /** The paused campaign has more emails than fit in one batch. */
     @Test
     void pausedCampaignDoesNotBlockOtherCampaigns() {
@@ -293,6 +337,41 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
 
         assertThat(jdbc.queryForObject("select count(*) from suppression_list where email = ?", Integer.class, email))
                 .isEqualTo(1);
+    }
+
+    /** The template places the unsubscribe link itself; it must reach the unsubscribe page, not a dead redirect. */
+    @Test
+    void unsubscribeLinkPlacedByTheTemplateGoesStraightToTheUnsubscribePage() throws Exception {
+        long id = draftCampaignWithHtml(
+                "<html><body><a href=\"https://example.com\">go</a> <a href=\"{{unsubscribe_url}}\">Leave</a></body></html>");
+        sendingService.sendCampaign(id);
+        String html = jdbc.queryForObject("select html_content from email_queue where campaign_id = ?", String.class, id);
+        String token = jdbc.queryForObject("select unsub_token from email_queue where campaign_id = ?", String.class, id);
+
+        assertThat(html).contains("<a href=\"http://localhost:8080/track/unsubscribe/" + token + "\">Leave</a>")
+                .as("the template's own link is the only one: no fallback is added").containsOnlyOnce("/track/unsubscribe/")
+                .doesNotContain("{{unsubscribe_url}}");
+        assertThat(trackedLinks(html)).as("only the ordinary link is click-tracked").hasSize(1);
+        assertThat(mvc.perform(get("/track/unsubscribe/{token}", token)).andReturn().getResponse().getStatus())
+                .isEqualTo(200);
+    }
+
+    /** {@code &amp;} in an href is HTML for {@code &}: the click must land on the URL a browser would open. */
+    @Test
+    void clickOnALinkWithAnEscapedAmpersandRedirectsToTheRealUrl() throws Exception {
+        long id = draftCampaignWithHtml(
+                "<html><body><a href=\"https://example.com/a?x=1&amp;y=2\">go</a></body></html>");
+        sendingService.sendCampaign(id);
+        String html = jdbc.queryForObject("select html_content from email_queue where campaign_id = ?", String.class, id);
+
+        List<String> links = trackedLinks(html);
+        assertThat(links).hasSize(1);
+        var response = mvc.perform(get(links.get(0).replace("http://localhost:8080", ""))).andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(302);
+        assertThat(response.getHeader("Location")).isEqualTo("https://example.com/a?x=1&y=2");
+        assertThat(jdbc.queryForObject("select link_url from tracking_events where campaign_id = ? and event_type = 'click'",
+                String.class, id)).isEqualTo("https://example.com/a?x=1&y=2");
     }
 
     @Test
@@ -606,6 +685,47 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         assertThat(overview.get("adjustedOpenRate").asDouble()).isEqualTo(50.0);
     }
 
+    /** The campaign endpoints show the same totals as the analytics overview, in the list and for one campaign. */
+    @Test
+    void campaignEndpointsShowTheSameTotalsAsTheOverview() throws Exception {
+        long campaign = jdbc.queryForObject("insert into campaigns (name, subject_line, from_name, from_email, status, total_sent) "
+                + "values ('Totals', 'S', 'F', 'f@example.test', 'sent', 4) returning id", Long.class);
+        long reader = recipient("reader").getId();
+        long bouncer = recipient("bouncer").getId();
+        String event = "insert into tracking_events (campaign_id, recipient_id, event_type) values (?, ?, ?)";
+        jdbc.update(event, campaign, reader, "open");
+        jdbc.update(event, campaign, reader, "open");
+        jdbc.update(event, campaign, reader, "click");
+        jdbc.update(event, campaign, reader, "unsubscribe");
+        jdbc.update(event, campaign, reader, "complaint");
+        jdbc.update(event, campaign, bouncer, "bounce");
+        jdbc.update(event, campaign, bouncer, "bounce");
+        long draft = draftCampaign(1);
+
+        var overview = objectMapper.readTree(mvc.perform(get("/api/analytics/campaigns/{id}/overview", campaign)
+                .with(authentication(ADMIN))).andReturn().getResponse().getContentAsString());
+        var single = objectMapper.readTree(mvc.perform(get("/api/campaigns/{id}", campaign)
+                .with(authentication(ADMIN))).andReturn().getResponse().getContentAsString());
+        var list = objectMapper.readTree(mvc.perform(get("/api/campaigns").param("size", "1000")
+                .with(authentication(ADMIN))).andReturn().getResponse().getContentAsString()).get("content");
+        var listed = new HashMap<Long, com.fasterxml.jackson.databind.JsonNode>();
+        list.forEach(c -> listed.put(c.get("id").asLong(), c));
+
+        for (var shown : List.of(single, listed.get(campaign))) {
+            assertThat(shown.get("totalDelivered").asInt()).as("sent minus the bounced recipient")
+                    .isEqualTo(overview.get("totalDelivered").asInt()).isEqualTo(3);
+            assertThat(shown.get("totalBounced").asInt()).isEqualTo(overview.get("totalBounced").asInt()).isEqualTo(2);
+            assertThat(shown.get("totalOpened").asInt()).isEqualTo(overview.get("totalOpened").asInt()).isEqualTo(2);
+            assertThat(shown.get("totalClicked").asInt()).isEqualTo(overview.get("totalClicked").asInt()).isEqualTo(1);
+            assertThat(shown.get("totalComplained").asInt()).isEqualTo(overview.get("totalComplaints").asInt()).isEqualTo(1);
+            assertThat(shown.get("totalUnsubscribed").asInt())
+                    .isEqualTo(overview.get("totalUnsubscribed").asInt()).isEqualTo(1);
+        }
+        var unsent = listed.get(draft);
+        assertThat(unsent.get("totalOpened").asInt()).as("a campaign without events shows zeros, not null").isZero();
+        assertThat(unsent.get("totalDelivered").isNull()).isFalse();
+    }
+
     /** One recipient bounces twice for the same email: a transient bounce, then a permanent one. */
     @Test
     void overviewCountsABouncedRecipientOnce() throws Exception {
@@ -841,6 +961,22 @@ class CampaignPipelineIntegrationTest extends PostgresIntegrationSupport {
         req.setTemplateId(template().getId());
         req.setRecipientListIds(List.of(listWith(recipients).getId()));
         return campaignService.createCampaign(req).getId();
+    }
+
+    /** A draft campaign to one recipient whose template is {@code html}. */
+    private long draftCampaignWithHtml(String html) {
+        long id = draftCampaign(1);
+        jdbc.update("update templates set html_content = ? where id = (select template_id from campaigns where id = ?)",
+                html, id);
+        return id;
+    }
+
+    /** The click-tracking links in a sent email, in order. */
+    private static List<String> trackedLinks(String html) {
+        List<String> links = new ArrayList<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("href=\"([^\"]*/track/click/[^\"]*)\"").matcher(html);
+        while (m.find()) links.add(m.group(1));
+        return links;
     }
 
     private long sentCampaign(int recipients) {

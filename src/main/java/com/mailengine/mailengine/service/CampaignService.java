@@ -22,6 +22,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -32,12 +34,14 @@ public class CampaignService {
     private final TemplateRepository templateRepository;
     private final RecipientListRepository recipientListRepository;
     private final CampaignRecipientListRepository campaignRecipientListRepository;
+    private final AnalyticsService analyticsService;
 
     public Page<CampaignResponse> getCampaigns(CampaignStatus status, Pageable pageable) {
-        if (status != null) {
-            return campaignRepository.findByStatus(status, pageable).map(this::toResponse);
-        }
-        return campaignRepository.findAll(pageable).map(this::toResponse);
+        Page<Campaign> page = status != null
+                ? campaignRepository.findByStatus(status, pageable)
+                : campaignRepository.findAll(pageable);
+        Map<Long, AnalyticsService.CampaignTotals> totals = analyticsService.totalsFor(page.getContent());
+        return page.map(campaign -> toResponse(campaign, totals.get(campaign.getId())));
     }
 
     public CampaignResponse getCampaignById(Long id) {
@@ -133,6 +137,10 @@ public class CampaignService {
     }
 
     private CampaignResponse toResponse(Campaign campaign) {
+        return toResponse(campaign, analyticsService.totalsFor(List.of(campaign)).get(campaign.getId()));
+    }
+
+    private CampaignResponse toResponse(Campaign campaign, AnalyticsService.CampaignTotals totals) {
         return CampaignResponse.builder()
                 .id(campaign.getId())
                 .name(campaign.getName())
@@ -146,12 +154,12 @@ public class CampaignService {
                 .createdAt(campaign.getCreatedAt())
                 .totalRecipients(campaign.getTotalRecipients())
                 .totalSent(campaign.getTotalSent())
-                .totalDelivered(campaign.getTotalDelivered())
-                .totalBounced(campaign.getTotalBounced())
-                .totalOpened(campaign.getTotalOpened())
-                .totalClicked(campaign.getTotalClicked())
-                .totalComplained(campaign.getTotalComplained())
-                .totalUnsubscribed(campaign.getTotalUnsubscribed())
+                .totalDelivered(totals.delivered())
+                .totalBounced(totals.bounced())
+                .totalOpened(totals.opened())
+                .totalClicked(totals.clicked())
+                .totalComplained(totals.complained())
+                .totalUnsubscribed(totals.unsubscribed())
                 .build();
     }
 }
