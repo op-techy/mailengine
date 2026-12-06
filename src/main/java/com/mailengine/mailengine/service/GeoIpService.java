@@ -31,7 +31,8 @@ public class GeoIpService implements DisposableBean {
 
     /** Only IP literals: InetAddress.getByName would otherwise resolve a host name over DNS. */
     private static final Pattern IP_LITERAL = Pattern.compile("[0-9A-Fa-f:.]+");
-    private static final int MAX_CITY = 100;   // tracking_events.geo_city
+    /** Length of {@code tracking_events.geo_city}. */
+    private static final int MAX_CITY = 100;
 
     private final DatabaseReader reader;
     private final boolean hasCities;
@@ -68,7 +69,10 @@ public class GeoIpService implements DisposableBean {
         }
     }
 
-    /** The location of {@code ipAddress}, or null when unknown (no database, private address, not in it). */
+    /**
+     * The location of {@code ipAddress}, or null when unknown (no database, private address, not in it, or the
+     * lookup failed: a lookup problem must never fail the tracking request).
+     */
     public Location lookup(String ipAddress) {
         if (reader == null || ipAddress == null || !IP_LITERAL.matcher(ipAddress.trim()).matches()) {
             return null;
@@ -85,7 +89,7 @@ public class GeoIpService implements DisposableBean {
                         .orElse(null);
             }
             return reader.tryCountry(address).map(r -> new Location(r.getCountry().getIsoCode(), null)).orElse(null);
-        } catch (Exception e) {   // a lookup problem must never fail the tracking request
+        } catch (Exception e) {
             log.debug("GeoIP lookup of {} failed: {}", ipAddress, e.getMessage());
             return null;
         }

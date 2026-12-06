@@ -44,7 +44,8 @@ public class UploadController {
 
 
     /**
-     * Retrieves the upload status and additional metadata for a given upload.
+     * Retrieves the upload status and additional metadata for a given upload. The stored column preview (the
+     * header-to-value map of the first row) is returned as a one-row preview for the column-mapping UI.
      *
      * @param uploadId The unique identifier of the file upload whose status is to be retrieved.
      * @return A {@code ResponseEntity} containing an {@code UploadStatusResponse} object,
@@ -63,8 +64,6 @@ public class UploadController {
 
         if (upload.getColumnPreview() != null) {
             upload.getColumnPreview().forEach((col, val) -> columns.add(col));
-            // columnPreview stores the header→value map for the first rows;
-            // we expose it as a single-row preview for the mapping UI
             Map<String, String> row = new LinkedHashMap<>();
             upload.getColumnPreview().forEach((col, val) ->
                     row.put(col, val != null ? val.toString() : ""));

@@ -17,7 +17,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Login against the real migrations and a real transaction manager, which mocked repositories can't show. */
+/**
+ * Login against the real migrations and a real transaction manager, which mocked repositories can't show, and
+ * changing or resetting a password, which signs the user out everywhere.
+ */
 class AuthIntegrationTest extends PostgresIntegrationSupport {
 
     @Autowired MockMvc mvc;
@@ -38,6 +41,7 @@ class AuthIntegrationTest extends PostgresIntegrationSupport {
                 .andExpect(jsonPath("$.mustChangePassword").value(true));
     }
 
+    /** Once the account is locked, even the right password is refused. */
     @Test
     void wrongPasswordsAreCountedAndTheFifthLocksTheAccount() throws Exception {
         String email = "lockout@example.test";
@@ -55,14 +59,11 @@ class AuthIntegrationTest extends PostgresIntegrationSupport {
         assertThat(attempts).isEqualTo(5);
         assertThat(lockedUntil).as("account is locked after 5 wrong passwords").isNotNull();
 
-        // Even the right password is refused while locked
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginBody(email, "Right-pass-1")))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.message").value("Account locked, try again later"));
     }
-
-    // ── Changing a password signs the user out everywhere ───────────────────
 
     @Test
     void changingThePasswordRevokesEveryEarlierTokenAndReturnsAWorkingOne() throws Exception {

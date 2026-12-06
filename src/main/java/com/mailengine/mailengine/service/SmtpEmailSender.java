@@ -46,7 +46,11 @@ public class SmtpEmailSender implements EmailSender {
      * and the {@code Reply-To} to {@code fromEmail}, while the actual SMTP
      * authentication still uses the configured SMTP account credentials.
      * This allows campaign emails to appear to come from the brand's email
-     * address rather than the SMTP account.
+     * address rather than the SMTP account, and replies to reach the brand.
+     *
+     * <p>Returns {@code null} at once when {@code MAIL_USERNAME} is unset: MailConfig always turns SMTP auth on,
+     * so without it there is no usable SMTP account. SMTP doesn't always return a message ID, so a synthetic one
+     * is made.
      *
      * @param toEmail     recipient address
      * @param fromName    display name shown to the recipient
@@ -58,7 +62,6 @@ public class SmtpEmailSender implements EmailSender {
     @Override
     public String send(String toEmail, String fromName, String fromEmail,
                        String subject, String htmlContent, Map<String, String> headers) {
-        // MailConfig always turns SMTP auth on, so without MAIL_USERNAME there is no usable SMTP account
         if (javaMailSender instanceof JavaMailSenderImpl impl
                 && (impl.getUsername() == null || impl.getUsername().isBlank())) {
             if (notConfiguredWarned.compareAndSet(false, true)) {
@@ -68,20 +71,17 @@ public class SmtpEmailSender implements EmailSender {
         }
         try {
             MimeMessage message = javaMailSender.createMimeMessage();
-            // true = multipart message; "UTF-8" = charset for all parts
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
 
             helper.setTo(toEmail);
             helper.setSubject(subject);
-            helper.setText(htmlContent, true); // true = HTML content
+            helper.setText(htmlContent, true);
 
-            // Set the display "From" address — visible to the recipient
             InternetAddress fromAddress = new InternetAddress();
             fromAddress.setAddress(fromEmail);
             fromAddress.setPersonal(fromName);
             helper.setFrom(fromAddress);
 
-            // Set Reply-To so replies go to the brand email, not the SMTP account
             helper.setReplyTo(fromEmail);
 
             for (Map.Entry<String, String> header : headers.entrySet()) {
@@ -90,7 +90,6 @@ public class SmtpEmailSender implements EmailSender {
 
             javaMailSender.send(message);
 
-            // Generate a synthetic message ID (SMTP doesn't always return one)
             String messageId = "smtp-" + UUID.randomUUID();
             log.info("SMTP sent to {}: {}", toEmail, subject);
             return messageId;

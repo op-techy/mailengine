@@ -70,8 +70,17 @@ public class AuthService {
         verificationTokenRepository.save(evt);
     }
 
-    // A wrong password records the failed attempt and then throws: that save must commit,
-    // or the lockout below never triggers.
+    /**
+     * Logs a user in and returns their token.
+     *
+     * <p>A wrong password records the failed attempt and then throws, so that save must not roll back, or the
+     * lockout would never trigger. A lock that has run out gives a fresh set of attempts; otherwise one typo after
+     * the lockout would lock the account again at once.
+     *
+     * <p>An unverified email address and an expired temporary password are checked only after the password
+     * matches, so they can't be used to probe which addresses have accounts. Neither counts as a failed attempt:
+     * the password was right.
+     */
     @Transactional(noRollbackFor = UnauthorizedException.class)
     public AuthResponse login(LoginRequest request) {
         User user = userRepository.findByEmailIgnoreCase(normalizeEmail(request.getEmail()))
@@ -81,8 +90,6 @@ public class AuthService {
             throw new UnauthorizedException("Account locked, try again later");
         }
 
-        // A lock that has run out gives a fresh set of attempts; otherwise one typo
-        // after the lockout would immediately lock the account again.
         if (user.getLockedUntil() != null) {
             user.setLockedUntil(null);
             user.setFailedLoginAttempts(0);
@@ -98,13 +105,10 @@ public class AuthService {
             throw new UnauthorizedException("Invalid email or password");
         }
 
-        // Checked only after the password matches, so it can't be used to probe which
-        // addresses have accounts.
         if (!Boolean.TRUE.equals(user.getEmailVerified())) {
             throw new UnauthorizedException("Please verify your email before logging in");
         }
 
-        // Also only after the password matches. Not a failed attempt: the password was right, just too old.
         if (user.isTemporaryPasswordExpired()) {
             throw new UnauthorizedException("Temporary password has expired. Ask an administrator for a new one.");
         }
@@ -151,22 +155,29 @@ public class AuthService {
         );
     }
 
+    /**
+     * Emails a password reset link valid for an hour, if the address has an account and isn't rate limited. The
+     * caller's answer is the same either way, so it doesn't reveal whether the address has an account. Only the
+     * token's hash is stored; the token itself exists only in the email.
+     */
     public void forgotPassword(ForgotPasswordRequest request) {
         userRepository.findByEmailIgnoreCase(normalizeEmail(request.getEmail())).ifPresent(user -> {
-            // The answer stays the same either way, so this doesn't reveal whether the address has an account
             if (resetEmailsPerAddress.tryAcquire(user.getEmail()) > 0) {
                 log.warn("Password reset emails to user {} are rate limited", user.getId());
                 return;
             }
             passwordResetTokenRepository.deleteByUserId(user.getId());
             String token = UUID.randomUUID().toString();
-            // Only the hash is stored; the token itself exists only in the email
             passwordResetTokenRepository.save(new PasswordResetToken(
                     TokenHashing.sha256Hex(token), user, Instant.now().plus(1, ChronoUnit.HOURS)));
             emailService.sendPasswordResetEmail(user.getEmail(), token);
         });
     }
 
+    /**
+     * Sets a new password from a reset link and ends every session, since a reset is often because of a suspected
+     * compromise.
+     */
     public void resetPassword(ResetPasswordRequest request) {
         PasswordResetToken prt = passwordResetTokenRepository.findByToken(TokenHashing.sha256Hex(request.getToken()))
                 .orElseThrow(() -> new BadRequestException("Invalid or expired reset link"));
@@ -177,7 +188,7 @@ public class AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setMustChangePwd(false);
         user.setTempPasswordExpiresAt(null);
-        user.revokeTokens();   // a reset is often because of a suspected compromise: end every session
+        user.revokeTokens();
         userRepository.save(user);
         prt.setUsed(true);
         passwordResetTokenRepository.save(prt);

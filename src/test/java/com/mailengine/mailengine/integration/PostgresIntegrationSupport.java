@@ -22,11 +22,11 @@ import org.testcontainers.containers.PostgreSQLContainer;
 @AutoConfigureMockMvc
 public abstract class PostgresIntegrationSupport {
 
+    /** Stopped when the JVM exits, because Ryuk is disabled for these runs (see build.gradle). */
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
     static {
         POSTGRES.start();
-        // Ryuk is disabled for these runs (see build.gradle), so stop the container when the JVM exits
         Runtime.getRuntime().addShutdownHook(new Thread(POSTGRES::stop, "stop-postgres"));
     }
 
@@ -56,7 +56,6 @@ public abstract class PostgresIntegrationSupport {
         r.add("aws.from-email", () -> "noreply@example.test");
         r.add("aws.s3.bucket", () -> "test-bucket");
         r.add("app.base-url", () -> "http://localhost:8080");
-        // Tests run the worker and the dispatcher by hand; the schedulers would only race with them
         r.add("app.sending.delay-ms", () -> "3600000");
         r.add("app.scheduling.check-ms", () -> "3600000");
         r.add("logging.level.org.springframework", () -> "WARN");

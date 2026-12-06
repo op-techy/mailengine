@@ -38,6 +38,12 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins:*}")
     private List<String> allowedOrigins;
 
+    /**
+     * Stateless JWT security. Request rules are matched in order and the first match wins, so the most specific
+     * come first: {@code /api/auth/change-password} needs a logged-in user, so it sits above the
+     * {@code /api/auth/**} permitAll. Roles: admin can do everything; editor can change all content but not
+     * manage users; viewer can only read.
+     */
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
@@ -48,8 +54,6 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
-                        // First match wins, so the most specific rules come first.
-                        // Must be above the /api/auth/** permitAll: it needs a logged-in user.
                         .requestMatchers("/api/auth/change-password").authenticated()
                         .requestMatchers(
                                 "/api/auth/**",
@@ -63,8 +67,6 @@ public class SecurityConfig {
                                 "/ready"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/recipient-lists/template/**").permitAll()
-                        // Role matrix: admin = everything; editor = all content, no user admin;
-                        // viewer = read-only.
                         .requestMatchers("/api/users/**").hasRole(Role.admin.name())
                         .requestMatchers(HttpMethod.GET, "/api/**").hasAnyRole(ALL_ROLES)
                         .requestMatchers("/api/**").hasAnyRole(Role.admin.name(), Role.editor.name())
@@ -87,13 +89,13 @@ public class SecurityConfig {
         return http.build();
     }
 
+    /** Auth is a Bearer token in a header, never a cookie, so browsers need not send credentials. */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(allowedOrigins.stream().map(String::trim).filter(o -> !o.isEmpty()).toList());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
-        // Auth is a Bearer token in a header, never a cookie, so browsers need not send credentials
         configuration.setAllowCredentials(false);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

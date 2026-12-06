@@ -36,7 +36,13 @@ public class SesEventService {
     private final RecipientRepository recipientRepository;
     private final SuppressionService suppressionService;
 
-    /** @param message the SES event: the parsed {@code Message} of an SNS notification */
+    /**
+     * Records an SES bounce, complaint or delivery event for each recipient it names, and stops mailing an
+     * address after a permanent bounce or a complaint. Bounce and complaint events list recipients as objects
+     * ({@code {"emailAddress": ...}}), delivery events as plain strings.
+     *
+     * @param message the SES event: the parsed {@code Message} of an SNS notification
+     */
     @Transactional
     public void handle(JsonNode message) {
         String type = message.path("notificationType").asText();
@@ -56,7 +62,6 @@ public class SesEventService {
 
         boolean permanentBounce = type.equals("Bounce") && "Permanent".equals(event.path("bounceType").asText());
         for (JsonNode node : event.path("recipients")) {
-            // bounce/complaint list objects {"emailAddress": ...}; delivery lists plain strings
             String address = EmailAddresses.normalize(node.isTextual() ? node.asText() : node.path("emailAddress").asText());
             Recipient recipient = address.isEmpty() ? null : recipientRepository.findByEmail(address)
                     .orElse(sent.map(EmailQueue::getRecipient).orElse(null));

@@ -61,12 +61,6 @@ public class Campaign {
 
     @ColumnDefault("0") @Column(name = "total_recipients") private Integer totalRecipients;
     @ColumnDefault("0") @Column(name = "total_sent") private Integer totalSent;
-    @ColumnDefault("0") @Column(name = "total_delivered") private Integer totalDelivered;
-    @ColumnDefault("0") @Column(name = "total_bounced") private Integer totalBounced;
-    @ColumnDefault("0") @Column(name = "total_opened") private Integer totalOpened;
-    @ColumnDefault("0") @Column(name = "total_clicked") private Integer totalClicked;
-    @ColumnDefault("0") @Column(name = "total_complained") private Integer totalComplained;
-    @ColumnDefault("0") @Column(name = "total_unsubscribed") private Integer totalUnsubscribed;
 
     @CreatedDate
     @Column(name = "created_at", updatable = false)

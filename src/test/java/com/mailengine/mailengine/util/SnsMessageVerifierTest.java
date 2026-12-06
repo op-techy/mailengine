@@ -98,18 +98,22 @@ class SnsMessageVerifierTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "http://sns.us-east-1.amazonaws.com/cert.pem",                 // not https
-            "https://evil.example.com/cert.pem",                           // not AWS
-            "https://sns.us-east-1.amazonaws.com.evil.example/cert.pem",   // AWS name as a prefix
+            "http://sns.us-east-1.amazonaws.com/cert.pem",
+            "https://evil.example.com/cert.pem",
+            "https://sns.us-east-1.amazonaws.com.evil.example/cert.pem",
             "https://evilsns.us-east-1.amazonaws.com/cert.pem",
             "https://s3.amazonaws.com/sns.us-east-1.amazonaws.com/cert.pem",
-            "https://sns.us-east-1.amazonaws.com@evil.example/cert.pem",   // user-info trick
+            "https://sns.us-east-1.amazonaws.com@evil.example/cert.pem",
             "https://sns.us-east-1.amazonaws.com:8443/cert.pem",
             "https://sns.us-east-1.amazonaws.com/cert.txt",
             "not a url"})
+    /**
+     * The message is signed with the "AWS" key: only the certificate location is wrong. Among the locations: plain
+     * http, a host that isn't AWS, an AWS name used as the prefix of another host, and an AWS name put in front of an @
+     * (the user-info trick).
+     */
     @NullAndEmptySource
     void certificateFromAnywhereButSnsIsNeverDownloaded(String certUrl) throws Exception {
-        // Signed with the "AWS" key: only the certificate location is wrong
         String message = signedNotification("1", certUrl, awsKey);
 
         assertThat(verifier.verifySignature(message)).isFalse();

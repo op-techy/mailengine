@@ -35,8 +35,11 @@ public class RecipientService {
         return recipientRepository.findByRecipientListId(listId, pageable).map(this::toResponse);
     }
 
+    /**
+     * Adds one recipient to a list. The address is normalised like imports, so "Foo@X.com" can't slip past an
+     * opt-out recorded for "foo@x.com".
+     */
     public RecipientResponse addRecipient(Long listId, CreateRecipientRequest request) {
-        // Normalised like imports, so "Foo@X.com" can't slip past an opt-out recorded for "foo@x.com"
         String email = EmailAddresses.normalize(request.getEmail());
         if (suppressionService.isSuppressed(email)) {
             throw new BadRequestException("This email address is suppressed and cannot be added");

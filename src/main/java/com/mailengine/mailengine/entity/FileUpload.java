@@ -41,7 +41,7 @@ public class FileUpload {
     @Column(name = "skipped_rows") private Integer skippedRows;
     @Column(name = "duplicate_rows") private Integer duplicateRows;
 
-    // Plain json, not jsonb: jsonb reorders keys and the columns must stay in file order
+    /** Plain json, not jsonb: jsonb reorders keys and the columns must stay in file order. */
     @JdbcType(PostgreSQLJsonPGObjectJsonType.class)
     @Column(name = "column_preview")
     private Map<String, Object> columnPreview;

@@ -25,7 +25,12 @@ public class ScheduledCampaignDispatcher {
     private final CampaignRepository campaignRepository;
     private final CampaignSendingService campaignSendingService;
 
-    /** @return how many campaigns were started */
+    /**
+     * Starts every scheduled campaign that is due. One that can't be sent (no eligible recipients or no template,
+     * say) is marked failed, so it isn't retried every minute.
+     *
+     * @return how many campaigns were started
+     */
     @Scheduled(fixedDelayString = "${app.scheduling.check-ms:60000}")
     public int dispatchDueCampaigns() {
         int started = 0;
@@ -36,7 +41,6 @@ public class ScheduledCampaignDispatcher {
                 started++;
                 log.info("Scheduled campaign {} started", due.getId());
             } catch (RuntimeException e) {
-                // e.g. no eligible recipients or no template: mark it failed so it isn't retried every minute
                 log.warn("Scheduled campaign {} could not be sent: {}", due.getId(), e.getMessage());
                 campaignSendingService.markScheduledCampaignFailed(due.getId());
             }

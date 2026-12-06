@@ -84,6 +84,10 @@ public class UserService {
         userRepository.delete(target);
     }
 
+    /**
+     * Gives the user a new temporary password, emailed to them, that they must change at their next login. Their
+     * current sessions end at once.
+     */
     public void adminResetPassword(Long id) {
         User current = requireAdmin("Only admins can reset user passwords");
         User target = findOrThrow(id);
@@ -91,7 +95,7 @@ public class UserService {
         target.setPasswordHash(passwordEncoder.encode(tempPassword));
         target.setMustChangePwd(true);
         target.setTempPasswordExpiresAt(Instant.now().plus(TemporaryPasswords.ADMIN_RESET_VALIDITY));
-        target.revokeTokens();   // the user's sessions end at once
+        target.revokeTokens();
         userRepository.save(target);
         emailService.sendAdminPasswordResetEmail(target.getEmail(), tempPassword);
     }

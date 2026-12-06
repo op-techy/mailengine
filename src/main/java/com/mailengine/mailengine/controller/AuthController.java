@@ -114,16 +114,15 @@ public class AuthController {
      * <p>Requires a valid JWT. The user must supply their current password to
      * prevent account takeover if an attacker already has a session.
      *
-     * @param request current password and desired new password
-     * <p>Signs the user out everywhere (all earlier tokens stop working) and returns a new token,
-     * with the same fields as login, next to the message.
+     * <p>Signs the user out everywhere (all earlier tokens, this request's included, stop working) and returns
+     * a new token, with the same fields as login, next to the message. The client must keep the new token.
      *
+     * @param request current password and desired new password
      * @return success message and the new token
      */
     @PostMapping("/change-password")
     public Map<String, Object> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
         AuthResponse fresh = authService.changePassword(request);
-        // Every earlier token, this request's included, stops working: the client must keep the new one
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("message", "Password changed");
         body.put("token", fresh.token());

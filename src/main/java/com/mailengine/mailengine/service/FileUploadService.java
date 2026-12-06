@@ -93,6 +93,9 @@ public class FileUploadService {
      * Imports a file into the list. {@code fieldToColumn} (email/first_name/last_name -> file column) is given
      * when the user mapped the columns; without it the file's headers must be those names. A file whose headers
      * don't match is kept for {@link #applyMapping}. Returns the run, or null if it could not even start.
+     *
+     * <p>A failure the per-format handlers couldn't record themselves (one before the import started, or an
+     * Error) marks the upload failed, so it doesn't stay 'processing'.
      */
     private ImportRun runImport(Long fileUploadId, byte[] fileContent, String originalFilename, Long listId,
                                 Map<String, String> fieldToColumn, Map<String, String> requestedMapping) {
@@ -111,8 +114,6 @@ public class FileUploadService {
             if (run.needsMapping) keepForMapping(fileUploadId, originalFilename, fileContent);
             return run;
         } catch (RuntimeException | Error e) {
-            // Anything the per-format handlers couldn't record themselves (e.g. a failure before the
-            // import started, or an Error): make sure the upload doesn't stay 'processing'.
             log.error("Import of upload {} failed unexpectedly", fileUploadId, e);
             markFailed(fileUploadId);
             if (e instanceof Error error) throw error;
@@ -133,6 +134,7 @@ public class FileUploadService {
      * Imports an upload whose headers didn't match, using the user's column mapping. Accepts
      * {@code {"E-mail": "email", ...}} (file column -> field) or {@code {"email": "E-mail", ...}} (field -> file
      * column); a column mapped to "" or "ignore" is left out. Runs on the import pool and waits for the result.
+     * When the pool and its queue are full the upload is marked failed and the rejection is rethrown.
      */
     public ImportResult applyMapping(Long uploadId, Map<String, String> mapping) {
         FileUpload upload = fileUploadRepository.findById(uploadId)
@@ -152,7 +154,7 @@ public class FileUploadService {
         try {
             result = importExecutor.submit(() ->
                     runImport(uploadId, file.getContent(), file.getFileName(), listId, fieldToColumn, mapping));
-        } catch (RuntimeException busy) {   // TaskRejectedException: the import pool and its queue are full
+        } catch (RuntimeException busy) {
             fileUploadRepository.claim(uploadId, UploadStatus.processing, UploadStatus.failed);
             throw busy;
         }
@@ -181,10 +183,10 @@ public class FileUploadService {
             String field;
             String column;
             if (columns.contains(key) && (REQUIRED_COLUMNS.contains(value) || IGNORE.contains(value))) {
-                field = value;      // file column -> field
+                field = value;
                 column = key;
             } else if (REQUIRED_COLUMNS.contains(key) && (columns.contains(value) || IGNORE.contains(value))) {
-                field = key;        // field -> file column
+                field = key;
                 column = value;
             } else {
                 throw new BadRequestException(String.format(
@@ -208,10 +210,8 @@ public class FileUploadService {
         return header == null ? "" : header.replace("\uFEFF", "").trim().toLowerCase(Locale.ROOT);
     }
 
-    // ── Formats ─────────────────────────────────────────────────────────────
-
+    /** A CSV file. Excel's "CSV UTF-8" starts with a byte-order mark, skipped so the first header reads "email". */
     private void doProcessCsv(ImportRun run, byte[] fileContent) {
-        // Excel's "CSV UTF-8" starts with a byte-order mark; skip it so the first header reads "email"
         int offset = hasUtf8Bom(fileContent) ? 3 : 0;
         try (CSVReader reader = new CSVReaderBuilder(new InputStreamReader(
                 new ByteArrayInputStream(fileContent, offset, fileContent.length - offset),
@@ -287,8 +287,10 @@ public class FileUploadService {
         }
     }
 
-    // ── Rows ────────────────────────────────────────────────────────────────
-
+    /**
+     * Imports one row, or counts it as skipped (no or invalid email, a name too long, a suppressed address) or as
+     * a duplicate. If another import creates the same address between the lookup and the insert, theirs is used.
+     */
     private void processRow(ImportRun run, String email, String firstName, String lastName) {
         ImportStats stats = run.stats;
         if (email == null || email.isBlank()) {
@@ -325,7 +327,6 @@ public class FileUploadService {
         try {
             recipientRepository.save(recipient);
         } catch (DataIntegrityViolationException race) {
-            // Another import created this address between our lookup and insert: use theirs.
             Recipient created = recipientRepository.findByEmail(normalizedEmail).orElseThrow(() -> race);
             addExisting(run, created);
             return;
@@ -343,6 +344,7 @@ public class FileUploadService {
         }
     }
 
+    /** Adds the recipient to the list; one already added concurrently (by another import, say) is a duplicate. */
     private void addMembership(ImportRun run, Recipient recipient) {
         RecipientListMemberId memberId = new RecipientListMemberId();
         memberId.setRecipientListId(run.listId);
@@ -355,7 +357,6 @@ public class FileUploadService {
             recipientListMemberRepository.save(member);
             run.stats.imported++;
         } catch (DataIntegrityViolationException alreadyMember) {
-            // Same address added to this list concurrently (another import, or twice in parallel)
             run.stats.duplicates++;
         }
     }
@@ -363,8 +364,6 @@ public class FileUploadService {
     private static boolean tooLong(String value) {
         return value != null && value.length() > MAX_FIELD_LENGTH;
     }
-
-    // ── Lifecycle ───────────────────────────────────────────────────────────
 
     private ImportRun start(Long fileUploadId, Long listId) {
         FileUpload upload = fileUploadRepository.findById(fileUploadId)
@@ -390,9 +389,13 @@ public class FileUploadService {
         else complete(run);
     }
 
+    /**
+     * A reader stopped with an exception. {@link StopReading} isn't a failure: it ends reading after the first row
+     * of a file that needs mapping, once the preview is filled.
+     */
     private void failed(ImportRun run, Exception e, String fileType) {
         for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof StopReading) {   // first row read for the preview of a file that needs mapping
+            if (t instanceof StopReading) {
                 end(run);
                 return;
             }
@@ -401,8 +404,8 @@ public class FileUploadService {
         fail(run);
     }
 
+    /** Records the outcome. Rows imported before a failure stay imported, so the list's count is refreshed too. */
     private void finish(ImportRun run, UploadStatus status) {
-        // Rows imported before a failure stay imported, so the count must reflect them either way
         recipientListRepository.refreshRecipientCount(run.listId);
         FileUpload upload = run.upload;
         upload.setStatus(status);
@@ -413,7 +416,10 @@ public class FileUploadService {
         fileUploadRepository.save(upload);
     }
 
-    /** Last resort when an import died before or outside its own error handling. */
+    /**
+     * Last resort when an import died before or outside its own error handling. If even this fails (the app is
+     * shutting down, say), ImportRecovery fixes the status on the next startup.
+     */
     private void markFailed(Long fileUploadId) {
         try {
             fileUploadRepository.findById(fileUploadId).ifPresent(upload -> {
@@ -423,7 +429,6 @@ public class FileUploadService {
                 }
             });
         } catch (RuntimeException e) {
-            // e.g. the app is shutting down; ImportRecovery fixes the status on the next startup
             log.error("Could not mark upload {} as failed", fileUploadId, e);
         }
     }
@@ -433,8 +438,7 @@ public class FileUploadService {
                 && content[0] == (byte) 0xEF && content[1] == (byte) 0xBB && content[2] == (byte) 0xBF;
     }
 
-    // ── Per-import state ────────────────────────────────────────────────────
-
+    /** The state of one import: its upload and list, the counts so far, and how the file's columns map to fields. */
     private final class ImportRun {
         final FileUpload upload;
         final RecipientList list;
@@ -497,11 +501,14 @@ public class FileUploadService {
             upload.setColumnPreview(preview);
         }
 
-        /** Handles one data row; a failure is logged and counted as skipped, never fatal. */
+        /**
+         * Handles one data row; a failure is logged and counted as skipped, never fatal. Nothing is imported from a
+         * file whose columns need mapping: its first row fills the preview and reading stops.
+         */
         void row(java.util.function.IntFunction<String> valueAt) {
             if (needsMapping) {
                 fillPreview(valueAt);
-                throw StopReading.INSTANCE;   // nothing is imported until the columns are mapped
+                throw StopReading.INSTANCE;
             }
             stats.totalRows++;
             if (stats.totalRows == 1) fillPreview(valueAt);

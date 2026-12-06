@@ -17,36 +17,33 @@ import java.util.List;
  *
  * All fields are validated before the service layer processes them.
  * The backend never trusts the frontend to send clean data.
+ *
+ * <p>{@code name} is internal, seen only by the team; recipients see {@code subjectLine}, and {@code fromName}
+ * and {@code fromEmail} as the sender. A recipient on more than one of {@code recipientListIds} gets the
+ * campaign once: the sending pipeline removes duplicates across lists.
  */
 @Getter
 @Setter
 public class CampaignRequest {
 
-    // The internal name of the campaign — visible only to the team, not recipients
     @NotBlank
     @Size(max = 255)
     private String name;
 
-    // The subject line recipients will see in their inbox
     @NotBlank
     @Size(max = 500)
     private String subjectLine;
 
-    // The display name recipients see as the sender e.g. "MailEngine Team"
     @NotBlank
     @Size(max = 255)
     private String fromName;
 
-    // The email address the campaign is sent from — must be a valid email format
     @NotBlank
     @Email
     private String fromEmail;
 
-    // References the template whose HTML will be personalised and sent to each recipient
     private Long templateId;
 
-    // One or more recipient lists to send to.
-    // The sending pipeline will deduplicate recipients across lists automatically.
     @NotEmpty
     private List<Long> recipientListIds;
 }

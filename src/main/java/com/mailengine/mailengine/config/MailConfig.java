@@ -44,7 +44,7 @@ public class MailConfig {
     private String password;
 
     /**
-     * Creates a {@link JavaMailSender} configured for SMTP with STARTTLS.
+     * Creates a {@link JavaMailSender} configured for SMTP with authentication and STARTTLS.
      *
      * <p>The sender is used by {@link com.mailengine.mailengine.service.SmtpEmailSender}
      * as a fallback when SES is unavailable or unhealthy.
@@ -59,7 +59,6 @@ public class MailConfig {
         mailSender.setUsername(username);
         mailSender.setPassword(password);
 
-        // Enable SMTP authentication and STARTTLS encryption
         Properties props = mailSender.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");
         props.put("mail.smtp.auth", "true");

@@ -23,6 +23,7 @@ import com.mailengine.mailengine.service.TrackingService;
 import com.mailengine.mailengine.service.UserService;
 import com.mailengine.mailengine.support.TestUsers;
 import com.mailengine.mailengine.util.SnsMessageVerifier;
+import com.mailengine.mailengine.util.SnsSubscriptionConfirmer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,6 +56,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  *
  * <p>"Allowed" means security let the request through: the status is anything except
  * 401/403 (a mocked service may well make the controller return 4xx/5xx afterwards).
+ *
+ * <p>Covers a catalogue of every route, the role matrix, token edge cases, the forced password change, and hostile
+ * or malformed input, which must never produce a 500.
  */
 @WebMvcTest
 @Import({SecurityConfig.class, JwtService.class})
@@ -80,6 +84,7 @@ class SecurityWebTest {
     @MockitoBean FileUploadService fileUploadService;
     @MockitoBean TrackingService trackingService;
     @MockitoBean SnsMessageVerifier snsMessageVerifier;
+    @MockitoBean SnsSubscriptionConfirmer snsSubscriptionConfirmer;
     @MockitoBean SesEventService sesEventService;
     @MockitoBean TrackingEventRepository trackingEventRepository;
     @MockitoBean EmailQueueRepository emailQueueRepository;
@@ -97,8 +102,6 @@ class SecurityWebTest {
         users.values().forEach(u ->
                 when(userRepository.findById(u.getId())).thenReturn(Optional.of(u)));
     }
-
-    // ── Route catalogue ─────────────────────────────────────────────────────
 
     record Route(HttpMethod method, String path) {
         @Override public String toString() { return method + " " + path; }
@@ -149,8 +152,6 @@ class SecurityWebTest {
 
     static Stream<Route> publicRoutes() { return PUBLIC_ROUTES.stream(); }
 
-    // ── Role matrix ─────────────────────────────────────────────────────────
-
     @ParameterizedTest(name = "{0} -> {1}")
     @MethodSource("roleMatrix")
     void roleMatrixIsEnforced(Role role, Route route) throws Exception {
@@ -191,9 +192,9 @@ class SecurityWebTest {
         assertThat(response.getHeader("Access-Control-Allow-Credentials")).isNull();
     }
 
+    /** snsMessageVerifier is a mock, so every signature check fails. */
     @Test
     void sesWebhookIsReachableWithoutJwtButRejectsUnsignedMessages() throws Exception {
-        // snsMessageVerifier is a mock -> verifySignature(..) returns false
         MvcResult result = mvc.perform(request(HttpMethod.POST, "/webhooks/ses")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"Type\":\"Notification\",\"Message\":\"{}\"}")).andReturn();
@@ -210,8 +211,6 @@ class SecurityWebTest {
         assertThat(status("GET /api/recipient-lists/template/csv", null)).isNotIn(401, 403);
         assertThat(status("POST /api/recipient-lists/template/csv", null)).isEqualTo(401);
     }
-
-    // ── Token edge cases ────────────────────────────────────────────────────
 
     @Test
     void expiredTokenGets401() throws Exception {
@@ -255,8 +254,6 @@ class SecurityWebTest {
         assertThat(status("POST /api/campaigns", token)).isEqualTo(403);
     }
 
-    // ── Forced password change ──────────────────────────────────────────────
-
     @Test
     void mustChangePasswordUserCanOnlyChangePassword() throws Exception {
         User user = TestUsers.user(11L, Role.admin);
@@ -282,8 +279,6 @@ class SecurityWebTest {
 
         assertThat(result.getResponse().getStatus()).isEqualTo(401);
     }
-
-    // ── Hostile / malformed input must not produce 500 ──────────────────────
 
     @Test
     void malformedJsonGets400() throws Exception {
@@ -353,8 +348,6 @@ class SecurityWebTest {
 
         assertThat(result.getResponse().getStatus()).isEqualTo(400);
     }
-
-    // ── helpers ─────────────────────────────────────────────────────────────
 
     private int status(String route, String authHeader) throws Exception {
         return perform(parse(route), authHeader).getResponse().getStatus();
