@@ -324,6 +324,9 @@ Schema is managed entirely by **Flyway**. Never edit the database by hand — ad
 src/main/resources/db/migration/
   V1__initial_schema.sql   ← the whole schema, plus the seeded admin account
   V2__queue_skipped.sql    ← 'skipped' queue status and campaign_jobs.skipped_count
+  V3__user_token_version.sql            ← users.token_version, to revoke issued tokens
+  V4__temp_password_expiry.sql          ← users.temp_password_expires_at
+  V5__campaign_job_status_default.sql   ← campaign_jobs.status defaults to 'processing'
 ```
 
 The original V1–V26 history was squashed into `V1` (no database had to be kept). Every change from now on is a new file.
@@ -333,7 +336,7 @@ The original V1–V26 history was squashed into `V1` (no database had to be kept
 Create the next file in sequence:
 
 ```
-src/main/resources/db/migration/V2__your_description.sql
+src/main/resources/db/migration/V6__your_description.sql
 ```
 
 Flyway applies it automatically on the next startup. **Never modify an already-applied migration** — Flyway checksums every file and will refuse to start if a previously applied file changes.
@@ -613,10 +616,12 @@ When you call `POST /api/campaigns/{id}/send`, this is what happens:
 3. Personalise HTML  (for each recipient)
    └─ Replace merge tags:  {{first_name}}  {{last_name}}  {{email}}  {{company}}
                            (values are HTML-escaped: imported data can't add markup or links)
+   └─ Inject unsubscribe:  replaces {{unsubscribe_url}}  or appends link before </body>
    └─ Rewrite links:       href="https://..."
                            → href="/track/click/{clickToken}?t={base64url(originalUrl)}"
-                           (skips mailto:, #anchors, already-tracked links)
-   └─ Inject unsubscribe:  replaces {{unsubscribe_url}}  or appends link before </body>
+                           (skips mailto:, #anchors and the app's own /track/ links, so the
+                           unsubscribe link goes straight to its page; &amp; in an href is
+                           unescaped first, so the redirect opens the URL a browser would)
    └─ Inject open pixel:   <img src="/track/open/{pixelToken}?cb={ts}" />  before </body>
 
 4. Queue emails
@@ -654,7 +659,9 @@ Every 3 seconds (at most app.sending.rate-per-second emails per second, default 
               attempts = 3: status = FAILED
 
   Update campaign_job counters atomically (SQL INCREMENT)
-  If 0 pending rows remain → job.status = COMPLETED
+  If 0 pending or sending rows remain → job.status = COMPLETED (also when it was
+    paused just as its last email went out); resuming a paused job with nothing
+    left to send completes it too
 ```
 
 ### Email Tracking
@@ -703,9 +710,9 @@ AWS SES can publish delivery events to an SNS topic which forwards them as HTTP 
 
 Setup (one-time in AWS console):
 1. Create an SNS topic
-2. Add an HTTP subscription pointing to `{APP_BASE_URL}/webhooks/ses`
-3. Set the SNS topic as the SES notification destination for Bounces and Complaints
-4. Set `SES_SNS_TOPIC_ARNS` to the topic's ARN
+2. Set `SES_SNS_TOPIC_ARNS` to the topic's ARN and start the app
+3. Add an HTTPS subscription pointing to `{APP_BASE_URL}/webhooks/ses`. The app confirms it by itself: it visits the `SubscribeURL` of SNS's confirmation message (only an `https://sns.<region>.amazonaws.com` confirmation URL). Check the subscription shows as confirmed in the SNS console; if not, look for "SNS subscription" in the app log
+4. Set the SNS topic as the SES notification destination for Bounces, Complaints and Deliveries
 
 On each webhook:
 - The controller verifies the AWS SNS signature to prevent spoofing
@@ -713,7 +720,7 @@ On each webhook:
 - Events are correlated to the right campaign + recipient via `email_queue.message_id` (the SES message ID stored when each email is sent)
 - **Bounce** → `recipient.status = BOUNCED`, add to `suppression_list`
 - **Complaint** → `recipient.status = COMPLAINED`, add to `suppression_list`
-- **Delivery** → increment `campaign.totalDelivered`
+- **Delivery** → recorded as an event; delivered counts in analytics and `GET /api/campaigns` count recipients with one
 
 Once an email is in the suppression list it can never be imported or sent to again.
 
@@ -727,7 +734,7 @@ Once an email is in the suppression list it can never be imported or sent to aga
 | Adjusted open rate | `adjustedOpenRate = adjustedOpens / delivered × 100`. `adjustedOpens` counts recipients, once each, who opened from anywhere other than Apple's proxy or clicked a link. Apple Mail Privacy Protection fetches every tracking pixel whether or not the email is read, so those opens (reported as `appleProxyOpens`) are left out |
 | Timeline | `DATE_TRUNC('hour', created_at)` buckets, one row per hour. `opens` is every open event in the hour; `uniqueOpens` counts each recipient once, in the hour of their first open, so the hours add up to the overview's `uniqueOpens`. `clicks`/`uniqueClicks` and `unsubscribes`/`uniqueUnsubscribes` work the same way |
 | Link performance | Group by `link_url`, count total + `COUNT(DISTINCT recipient_id)` for uniques |
-| Device breakdown | Group by `device_type`, count opens and clicks, calculate `%` of total. `uniqueOpens` counts recipients who opened on the device: someone who used two devices counts on both |
+| Device breakdown | Group by `device_type`, count opens and clicks. `uniqueOpens` counts recipients who opened on the device: someone who used two devices counts on both. `percentage` is the device's share of people who opened or clicked (summed across devices, so the devices add up to 100, give or take rounding); repeat opens and clicks don't change it |
 | Geography | Group by `geo_country`, `geo_city`, count opens and clicks |
 
 ### File Import

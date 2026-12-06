@@ -52,17 +52,21 @@ class ImportShutdownTest extends ImportScaleSupport {
 
     @Autowired ConfigurableApplicationContext context;
 
+    /**
+     * Of 10 uploads, 4 start running and 6 wait in the import queue. Once the running ones are partway through, the
+     * context is closed, which is what SIGTERM does on a restart or redeploy.
+     */
     @Test
     void gracefulShutdownWaitsThenLeavesUnfinishedUploadsForStartupRecovery() throws Exception {
         List<Long> uploadIds = new ArrayList<>();
-        for (int i = 0; i < 10; i++) {   // 4 start running, 6 wait in the import queue
+        for (int i = 0; i < 10; i++) {
             String prefix = "s" + UUID.randomUUID().toString().substring(0, 8) + "-";
             uploadIds.add(upload(newList("shutdown-" + i).getId(), "s.csv", csv(prefix, ROWS)));
         }
-        Thread.sleep(2_000);   // let the running ones get partway through
+        Thread.sleep(2_000);
 
         long start = System.nanoTime();
-        context.close();       // what SIGTERM does on a restart or redeploy
+        context.close();
         double closeSeconds = (System.nanoTime() - start) / 1e9;
 
         Map<String, Integer> byStatus = new LinkedHashMap<>();

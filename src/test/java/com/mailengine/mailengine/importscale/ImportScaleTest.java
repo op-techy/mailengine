@@ -37,7 +37,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 /**
- * Measures how the recipient import behaves at volume and under concurrency.
+ * Measures how the recipient import behaves at volume (throughput) and under concurrency.
  * Every measurement is printed as a "SCALE |" line and appended to build/scale-results.txt.
  *
  * <p>Run: {@code ./gradlew scaleTest -PimportRows=1000,10000,50000}
@@ -55,8 +55,6 @@ class ImportScaleTest extends ImportScaleSupport {
     static List<Integer> rowCounts() {
         return configuredRowCounts();
     }
-
-    // ── Throughput ──────────────────────────────────────────────────────────
 
     @ParameterizedTest(name = "CSV, {0} rows")
     @MethodSource("rowCounts")
@@ -102,8 +100,6 @@ class ImportScaleTest extends ImportScaleSupport {
         assertThat(done.getImportedRows()).isEqualTo(rows);
         assertThat(members).isEqualTo(rows);
     }
-
-    // ── Concurrency ─────────────────────────────────────────────────────────
 
     @Test
     void importPoolIsBoundedAndRefusesUploadsWhenFull() throws Exception {
@@ -197,8 +193,6 @@ class ImportScaleTest extends ImportScaleSupport {
         assertThat(recovered).isGreaterThanOrEqualTo(1);
         assertThat(uploadRepository.findById(stuck.getId()).orElseThrow().getStatus()).isEqualTo(UploadStatus.failed);
     }
-
-    // ── helpers ─────────────────────────────────────────────────────────────
 
     /** Calls EmailService on the shared pool and returns ms until the sender is actually invoked. */
     private long timeEmail(String to) throws InterruptedException {

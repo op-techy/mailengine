@@ -31,10 +31,11 @@ public class ResendEmailSender implements EmailSender {
         log.info("ResendEmailSender initialized with API key");
     }
 
+    /** Sends through Resend; {@code null} when Resend isn't configured, so the caller falls back to the next sender. */
     @Override
     public String send(String toEmail, String fromName, String fromEmail,
                        String subject, String htmlContent, Map<String, String> headers) {
-        if (resend == null) return null;   // not configured: the caller falls back to the next sender
+        if (resend == null) return null;
         try {
             String from = String.format("%s <%s>", fromName, fromEmail);
 

@@ -69,13 +69,13 @@ public class EmailQueueStore {
 
     /**
      * Whether the email may still go out. Eligibility was checked when the campaign was queued, but a long send
-     * can run for hours: anyone who unsubscribed, bounced or complained since then must not get it.
+     * can run for hours: anyone who unsubscribed, bounced or complained since then must not get it. The claimed
+     * entity is detached, so the recipient's status is read again.
      */
     @Transactional(readOnly = true)
     public boolean stillEligible(EmailQueue queued) {
         if (suppressionService.isSuppressed(queued.getToEmail())) return false;
         if (queued.getRecipient() == null) return true;
-        // The claimed entity is detached: read the recipient's status as it is now
         return recipientRepository.findById(queued.getRecipient().getId())
                 .map(r -> r.getStatus() == RecipientStatus.active)
                 .orElse(false);
@@ -91,12 +91,13 @@ public class EmailQueueStore {
         });
     }
 
+    /** Records a sent email. Its message ID matches later SES bounce, complaint and delivery webhooks to it. */
     @Transactional
     public void markSent(Long queueId, String messageId) {
         emailQueueRepository.findById(queueId).ifPresent(entry -> {
             entry.setStatus(QueueStatus.sent);
             entry.setSentAt(Instant.now());
-            entry.setMessageId(messageId);   // matches later SES bounce/complaint/delivery webhooks to this email
+            entry.setMessageId(messageId);
             entry.setLockedUntil(null);
         });
     }
@@ -144,13 +145,25 @@ public class EmailQueueStore {
         }
         if (failed > 0) campaignJobRepository.incrementFailedCount(campaignId, failed);
         if (skipped > 0) campaignJobRepository.incrementSkippedCount(campaignId, skipped);
+        finishIfDone(campaignId);
+    }
 
+    /**
+     * Completes the campaign's job, and marks the campaign sent (or failed, if nothing went out), once none of its
+     * emails is waiting or in flight.
+     *
+     * <p>A paused job is completed too. A pause can land while the batch's last email is being sent: that email
+     * still goes out, and nothing is left to resume. Leaving the job paused would keep the campaign in
+     * {@code sending} for good, because the worker only finishes a campaign after sending one of its emails.
+     */
+    @Transactional
+    public void finishIfDone(Long campaignId) {
         long open = emailQueueRepository.countByCampaignIdAndStatusIn(
                 campaignId, List.of(QueueStatus.pending, QueueStatus.sending));
         if (open > 0) return;
 
         campaignJobRepository.findByCampaignId(campaignId).ifPresent(job -> {
-            if (job.getStatus() != JobStatus.processing) return;   // paused or cancelled: leave it alone
+            if (job.getStatus() == JobStatus.completed) return;
             job.setStatus(JobStatus.completed);
             job.setCompletedAt(Instant.now());
             boolean anySent = job.getSentCount() != null && job.getSentCount() > 0;

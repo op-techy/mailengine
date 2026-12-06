@@ -113,11 +113,12 @@ class JwtAuthFilterTest {
                 .containsExactly("ROLE_" + role.name());
     }
 
+    /** The token is issued at version 0, then the password changes, which revokes it. */
     @Test
     void tokenIssuedBeforeAPasswordChangeIsRejectedWith401() throws Exception {
         User user = TestUsers.user(5L, Role.editor);
-        String oldToken = bearer(user);   // version 0
-        user.revokeTokens();               // the password changed
+        String oldToken = bearer(user);
+        user.revokeTokens();
         when(userRepository.findById(5L)).thenReturn(Optional.of(user));
 
         filter.doFilter(request("/api/campaigns", oldToken), response, chain);

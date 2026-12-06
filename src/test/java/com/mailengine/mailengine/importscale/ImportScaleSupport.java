@@ -54,21 +54,24 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureMockMvc
 abstract class ImportScaleSupport {
 
+    /** Stopped when the test JVM exits: without Ryuk nothing else removes the container. */
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
     static {
         POSTGRES.start();
-        // Without Ryuk nothing else removes the container, so stop it when the test JVM exits
         Runtime.getRuntime().addShutdownHook(new Thread(POSTGRES::stop, "stop-postgres"));
     }
 
+    /**
+     * Fake values for every external service, which override anything spring-dotenv loads from .env. Spring logs
+     * at WARN: production config logs it at DEBUG, which would only make these runs slower and noisier.
+     */
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
         r.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         r.add("spring.datasource.username", POSTGRES::getUsername);
         r.add("spring.datasource.password", POSTGRES::getPassword);
         r.add("spring.jpa.properties.hibernate.generate_statistics", () -> "true");
-        // Fake values for every external service: these override anything spring-dotenv loads from .env
         r.add("jwt.secret", () -> TestUsers.SECRET);
         r.add("jwt.expiration", () -> "3600000");
         r.add("MAIL_HOST", () -> "localhost");
@@ -82,19 +85,19 @@ abstract class ImportScaleSupport {
         r.add("aws.from-email", () -> "noreply@example.test");
         r.add("aws.s3.bucket", () -> "test-bucket");
         r.add("app.base-url", () -> "http://localhost:8080");
-        // Production config logs Spring at DEBUG; that would only make these runs slower and noisier
         r.add("logging.level.org.springframework", () -> "WARN");
         r.add("logging.level.org.hibernate", () -> "WARN");
         r.add("logging.level.com.mailengine", () -> "WARN");
     }
 
-    @MockitoBean CompositeEmailSender emailSender;   // the @Primary EmailSender
+    @MockitoBean CompositeEmailSender emailSender;
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper objectMapper;
     @Autowired RecipientListRepository listRepository;
     @Autowired FileUploadRepository uploadRepository;
-    @Autowired ThreadPoolTaskExecutor applicationTaskExecutor;   // default @Async pool (emails)
+    /** The default {@code @Async} pool, which sends emails. */
+    @Autowired ThreadPoolTaskExecutor applicationTaskExecutor;
     @Autowired @Qualifier(ImportExecutorConfig.IMPORT_EXECUTOR) ThreadPoolTaskExecutor importExecutor;
 
     static final UsernamePasswordAuthenticationToken ADMIN;

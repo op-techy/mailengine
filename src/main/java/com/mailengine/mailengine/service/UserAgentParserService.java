@@ -32,16 +32,17 @@ public class UserAgentParserService {
     private UserAgentAnalyzer analyzer;
 
     /**
-     * Initialises the Yauaa analyzer with only the fields we need.
-     * Requesting fewer fields speeds up both initialisation and per-call parsing.
+     * Initialises the Yauaa analyzer with only the fields we need: device class, OS name and agent name.
+     * Requesting fewer fields speeds up both initialisation and per-call parsing. The last 10,000 distinct
+     * User-Agent strings are cached.
      */
     @PostConstruct
     public void init() {
         analyzer = UserAgentAnalyzer.newBuilder()
-                .withField(UserAgent.DEVICE_CLASS)        // Desktop, Phone, Tablet, Robot
-                .withField(UserAgent.OPERATING_SYSTEM_NAME) // Windows 10, iOS, Android
-                .withField(UserAgent.AGENT_NAME)          // Gmail, Apple Mail, Chrome
-                .withCache(10000)                         // Cache last 10k unique UA strings
+                .withField(UserAgent.DEVICE_CLASS)
+                .withField(UserAgent.OPERATING_SYSTEM_NAME)
+                .withField(UserAgent.AGENT_NAME)
+                .withCache(10000)
                 .build();
         log.info("UserAgentParserService initialized");
     }

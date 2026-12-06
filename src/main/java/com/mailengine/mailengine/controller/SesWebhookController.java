@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mailengine.mailengine.service.SesEventService;
 import com.mailengine.mailengine.util.SnsMessageVerifier;
+import com.mailengine.mailengine.util.SnsSubscriptionConfirmer;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,7 +31,7 @@ import java.util.List;
  * <ol>
  *   <li>Verify the SNS message signature to prevent spoofing.</li>
  *   <li>Accept only the topics in {@code SES_SNS_TOPIC_ARNS}, when it is set.</li>
- *   <li>Handle subscription confirmation (first-time setup).</li>
+ *   <li>Confirm the subscription (first-time setup) by visiting its SubscribeURL.</li>
  *   <li>Process notifications by creating {@link TrackingEvent} rows.</li>
  * </ol>
  *
@@ -54,6 +55,7 @@ public class SesWebhookController {
     private final SnsMessageVerifier snsMessageVerifier;
     private final ObjectMapper objectMapper;
     private final SesEventService sesEventService;
+    private final SnsSubscriptionConfirmer subscriptionConfirmer;
 
     /**
      * The SNS topics allowed to post here ({@code SES_SNS_TOPIC_ARNS}, comma-separated). A valid signature only
@@ -85,18 +87,20 @@ public class SesWebhookController {
      * <p>AWS sends two message types:
      * <ul>
      *   <li>{@code SubscriptionConfirmation} — sent once when you first subscribe an
-     *       HTTP endpoint to an SNS topic. Logging the SubscribeURL here; in production
-     *       you should automatically visit it via a RestTemplate call.</li>
+     *       HTTP endpoint to an SNS topic. The subscription is confirmed by visiting its
+     *       SubscribeURL ({@link SnsSubscriptionConfirmer}); if that fails the answer is 502,
+     *       so SNS tries again.</li>
      *   <li>{@code Notification} — contains the SES event (bounce, delivery, complaint)
      *       as a nested JSON string in the {@code Message} field.</li>
      * </ul>
      *
+     * <p>Messages with an invalid signature are rejected, so nobody can spoof SES events.
+     *
      * @param request the raw HTTP request from SNS
-     * @return 200 OK if processed, 400/401/500 on errors
+     * @return 200 OK if processed, 400/401/403/500/502 on errors
      */
     @PostMapping("/ses")
     public ResponseEntity<String> handleSesWebhook(HttpServletRequest request) {
-        // Read the raw body — SNS sends plain JSON text
         String body;
         try (BufferedReader reader = request.getReader()) {
             StringBuilder sb = new StringBuilder();
@@ -110,7 +114,6 @@ public class SesWebhookController {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Invalid request");
         }
 
-        // Reject messages with invalid signatures to prevent spoofed webhooks
         if (!snsMessageVerifier.verifySignature(body)) {
             log.warn("SNS signature verification failed");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Invalid signature");
@@ -128,14 +131,13 @@ public class SesWebhookController {
             }
 
             if ("SubscriptionConfirmation".equals(type)) {
-                // Log the URL; in production you would programmatically visit it
-                String subscribeUrl = root.path("SubscribeURL").asText();
-                log.info("SNS Subscription Confirmation. Visit to confirm: {}", subscribeUrl);
-                return ResponseEntity.ok("Subscription confirmed");
+                if (subscriptionConfirmer.confirm(root.path("SubscribeURL").asText())) {
+                    return ResponseEntity.ok("Subscription confirmed");
+                }
+                return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body("Subscription not confirmed");
             }
 
             if ("Notification".equals(type)) {
-                // The actual SES event is JSON-encoded inside the Message string field
                 String message = root.path("Message").asText();
                 JsonNode messageNode = objectMapper.readTree(message);
                 sesEventService.handle(messageNode);

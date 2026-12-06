@@ -70,8 +70,7 @@ class UserServiceTest {
         SecurityContextHolder.clearContext();
     }
 
-    // ── Non-admins are refused everything, and nothing changes ──────────────
-
+    /** Non-admins are refused everything, and nothing changes. */
     @Nested
     class NonAdmin {
 
@@ -125,8 +124,6 @@ class UserServiceTest {
                 .isInstanceOf(UnauthorizedException.class);
         verifyNoInteractions(userRepository, emailService);
     }
-
-    // ── Invite ──────────────────────────────────────────────────────────────
 
     @Nested
     class Invite {
@@ -183,8 +180,7 @@ class UserServiceTest {
         }
     }
 
-    // ── Role changes, deletion, password reset ──────────────────────────────
-
+    /** Role changes, deletion and password resets by an admin. */
     @Nested
     class AdminActions {
 
@@ -275,8 +271,6 @@ class UserServiceTest {
             assertThat(userService.getUsers()).extracting(UserResponse::getId).containsExactly(1L, 2L);
         }
     }
-
-    // ── helpers ─────────────────────────────────────────────────────────────
 
     private static InviteUserRequest invite(String email, Role role) {
         return Requests.build(InviteUserRequest.class, Map.of("name", "New Person", "email", email, "role", role));

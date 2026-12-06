@@ -25,12 +25,15 @@ public class EngagementScoreService {
 
     private final EngagementScoreRepository engagementScoreRepository;
 
+    /**
+     * Nightly, at 02:00: refreshes every engagement score. "Now" is passed in UTC, like every timestamp Hibernate
+     * writes (see {@code EmailQueueRepository.claimBatch}).
+     */
     @Scheduled(cron = "0 0 2 * * *")
     @Transactional
     @CacheEvict(value = CacheConfig.ENGAGEMENT_SCORES, allEntries = true)
     public void updateAllScores() {
         log.info("Starting nightly engagement score update");
-        // UTC, like every timestamp Hibernate writes (see EmailQueueRepository)
         engagementScoreRepository.refreshEngagementCounts(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
 
         List<EngagementScore> allScores = engagementScoreRepository.findAll();

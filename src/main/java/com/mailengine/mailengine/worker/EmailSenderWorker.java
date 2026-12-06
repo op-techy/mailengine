@@ -53,7 +53,14 @@ public class EmailSenderWorker {
                 .build();
     }
 
-    /** fixedDelay: the next cycle starts {@code app.sending.delay-ms} after this one ends, so cycles never overlap. */
+    /**
+     * Claims a batch and sends it. fixedDelay: the next cycle starts {@code app.sending.delay-ms} after this one
+     * ends, so cycles never overlap.
+     *
+     * <p>Before every email the worker checks that its campaign isn't paused and that the recipient hasn't opted
+     * out, so a pause or an opt-out takes effect mid-batch. When shutting down, it hands the rest of the batch back
+     * so the next worker sends them straight away. Only final failures count as failed; earlier ones are retried.
+     */
     @Scheduled(fixedDelayString = "${app.sending.delay-ms:3000}")
     public void processEmailBatch() {
         List<EmailQueue> batch = store.claimBatch(batchSize);
@@ -65,7 +72,6 @@ public class EmailSenderWorker {
             EmailQueue queued = batch.get(i);
             Long campaignId = queued.getCampaign() == null ? null : queued.getCampaign().getId();
 
-            // Checked before every email, so a pause takes effect mid-batch
             if (campaignId != null && (paused.contains(campaignId) || store.isPaused(campaignId))) {
                 paused.add(campaignId);
                 store.release(queued.getId());
@@ -73,7 +79,6 @@ public class EmailSenderWorker {
             }
 
             int[] tally = resultsByCampaign.computeIfAbsent(campaignId, id -> new int[3]);
-            // Checked before every email, so an opt-out during a long send takes effect at once
             if (!store.stillEligible(queued)) {
                 store.markSkipped(queued.getId(), "Recipient opted out after the campaign was queued");
                 tally[2]++;
@@ -81,7 +86,6 @@ public class EmailSenderWorker {
             }
 
             if (!awaitSendSlot()) {
-                // Shutting down: hand the rest back so the next worker sends them straight away
                 batch.subList(i, batch.size()).forEach(rest -> store.release(rest.getId()));
                 break;
             }
@@ -90,7 +94,7 @@ public class EmailSenderWorker {
                 store.markSent(queued.getId(), messageId);
                 tally[0]++;
             } else if (store.markFailed(queued.getId(), "Email sender rejected the message")) {
-                tally[1]++;   // only final failures count; earlier ones are retried
+                tally[1]++;
             }
         }
 

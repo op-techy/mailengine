@@ -51,6 +51,7 @@ class EmailSenderWorkerTest {
         verify(store, never()).recordProgress(anyLong(), anyInt(), anyInt(), anyInt());
     }
 
+    /** At 4 per second, 4 emails go straight away and the other 4 over the next second. */
     @Test
     void sendingIsCappedAtTheConfiguredRate() {
         worker.setRatePerSecond(4);
@@ -61,22 +62,25 @@ class EmailSenderWorkerTest {
         worker.processEmailBatch();
         long millis = (System.nanoTime() - start) / 1_000_000;
 
-        // 4 go straight away, the other 4 at 4 per second
         assertThat(millis).isGreaterThanOrEqualTo(800);
         verify(store).recordProgress(1L, 8, 0, 0);
     }
 
+    /**
+     * The thread is interrupted, as when the app is stopping, during the first send. The flag is cleared afterwards so
+     * it doesn't leak into the next test.
+     */
     @Test
     void anInterruptedWorkerHandsTheRestOfTheBatchBack() {
         worker.setRatePerSecond(1);
         when(store.claimBatch(20)).thenReturn(batch(1L, 1L, 1L));
         when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenAnswer(i -> {
-            Thread.currentThread().interrupt();   // the app is stopping
+            Thread.currentThread().interrupt();
             return "id";
         });
 
         worker.processEmailBatch();
-        Thread.interrupted();   // clear the flag for the next test
+        Thread.interrupted();
 
         verify(sender, times(1)).send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap());
         verify(store).release(2L);
@@ -94,11 +98,12 @@ class EmailSenderWorkerTest {
         verify(store).recordProgress(2L, 3, 0, 0);
     }
 
+    /** The failed email has attempts left. */
     @Test
     void failureThatWillBeRetriedIsNotCounted() {
         when(store.claimBatch(20)).thenReturn(batch(1L, 1L));
         when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(null, "id");
-        when(store.markFailed(anyLong(), anyString())).thenReturn(false);   // attempts left
+        when(store.markFailed(anyLong(), anyString())).thenReturn(false);
 
         worker.processEmailBatch();
 
@@ -128,11 +133,15 @@ class EmailSenderWorkerTest {
         verify(store).markSent(2L, "id");
     }
 
+    /**
+     * Campaign 1 is paused after its first email. The worker asks once whether it is paused and remembers the answer
+     * for the rest of the batch.
+     */
     @Test
     void pauseMidBatchHandsTheRestBackAndOtherCampaignsCarryOn() {
         List<EmailQueue> batch = batch(1L, 1L, 1L, 2L);
         when(store.claimBatch(20)).thenReturn(batch);
-        when(store.isPaused(1L)).thenReturn(false, true);   // paused after the first email
+        when(store.isPaused(1L)).thenReturn(false, true);
         when(store.isPaused(2L)).thenReturn(false);
         when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn("id");
 
@@ -142,16 +151,17 @@ class EmailSenderWorkerTest {
         verify(store).release(2L);
         verify(store).release(3L);
         verify(store).markSent(4L, "id");
-        verify(store, times(2)).isPaused(1L);   // asked once, then remembered for the rest of the batch
+        verify(store, times(2)).isPaused(1L);
         verify(store).recordProgress(1L, 1, 0, 0);
         verify(store).recordProgress(2L, 1, 0, 0);
     }
 
+    /** The second recipient unsubscribed after the campaign was queued. */
     @Test
     void recipientWhoOptedOutSinceQueueingIsSkippedNotSent() {
         List<EmailQueue> batch = batch(1L, 1L, 1L);
         when(store.claimBatch(20)).thenReturn(batch);
-        when(store.stillEligible(batch.get(1))).thenReturn(false);   // unsubscribed mid-campaign
+        when(store.stillEligible(batch.get(1))).thenReturn(false);
         when(sender.send(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn("id");
 
         worker.processEmailBatch();

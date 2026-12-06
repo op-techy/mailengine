@@ -6,7 +6,7 @@ public record AuthResponse(
         String token,
         UserDto user,
         long expiresIn,
-        boolean mustChangePassword   // <-- ADDED
+        boolean mustChangePassword
 ) {
     public record UserDto(
             Long id,
