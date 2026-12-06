@@ -269,6 +269,12 @@ public class TrackingService {
         return Integer.parseInt(octets[0]) == 17;
     }
 
+    /** The sent email holds each tracked link exactly as CampaignSendingService wrote it. */
+    private static boolean linkIsInEmail(EmailQueue queued, String clickToken, String encodedUrl) {
+        String html = queued.getHtmlContent();
+        return html != null && html.contains("/track/click/" + clickToken + "?t=" + encodedUrl + "\"");
+    }
+
     /**
      * Decodes a base64url-encoded URL string back to its original form.
      *
@@ -279,12 +285,6 @@ public class TrackingService {
      * @param encoded the base64url string from the {@code ?t=} query parameter
      * @return the decoded UTF-8 URL string, or {@code null} if input is null/blank/malformed
      */
-    /** The sent email holds each tracked link exactly as CampaignSendingService wrote it. */
-    private static boolean linkIsInEmail(EmailQueue queued, String clickToken, String encodedUrl) {
-        String html = queued.getHtmlContent();
-        return html != null && html.contains("/track/click/" + clickToken + "?t=" + encodedUrl + "\"");
-    }
-
     private String decodeUrl(String encoded) {
         if (encoded == null || encoded.isBlank()) {
             return null;
